@@ -1,0 +1,55 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f5f2; --card: #fff; --ink: #1c1f23; --soft: #61676e; --line: #e2e0da; --accent: #1f5f8b; --on-accent: #fff;
+  --low: #3f87b5; --usual: #8a9a94; --raised: #cf8a1d; --high: #c2412d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15171a; --card: #1f2226; --ink: #eceae5; --soft: #a2a8ae; --line: #33373c; --accent: #8cc3e6; --on-accent: #10222e;
+    --low: #6aaedb; --usual: #82938c; --raised: #e5a642; --high: #ec7460;
+  }
+}
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 17px/1.45 -apple-system, system-ui, "Segoe UI", sans-serif; -webkit-text-size-adjust: 100%; }
+main { max-width: 560px; margin: 0 auto; padding: calc(16px + env(safe-area-inset-top)) 16px calc(32px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+h1 { font-size: 22px; font-weight: 700; }
+h2 { font-size: 17px; font-weight: 650; }
+section, details { background: var(--card); border-radius: 16px; padding: 16px; display: grid; gap: 12px; }
+details { display: block; }
+details > * + * { margin-top: 12px; }
+summary { font-weight: 650; cursor: pointer; min-height: 28px; }
+.soft { color: var(--soft); font-size: 15px; }
+.big { font-size: 68px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.verdict { font-size: 20px; font-weight: 650; }
+.now { display: flex; align-items: flex-end; gap: 16px; }
+.scale { position: relative; height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--low) 0 35%, var(--usual) 35% 65%, var(--raised) 65% 85%, var(--high) 85%); }
+.scale i { position: absolute; top: -5px; width: 6px; height: 20px; margin-left: -3px; border-radius: 3px; background: var(--ink); box-shadow: 0 0 0 2px var(--card); }
+.ends { display: flex; justify-content: space-between; margin-top: -6px; font-size: 13px; color: var(--soft); }
+button, input { font: inherit; }
+button { min-height: 44px; border: 1px solid var(--line); border-radius: 12px; background: transparent; color: var(--ink); padding: 0 16px; cursor: pointer; }
+button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 650; }
+button:disabled { opacity: .6; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+input { width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--ink); padding: 0 12px; }
+label { display: grid; gap: 6px; font-size: 15px; }
+.feel { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.feel button { padding: 8px 0; font-size: 13px; line-height: 1.3; }
+.feel b { display: block; font-size: 20px; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { fill: var(--soft); font-size: 11px; }
+.low { fill: var(--low); } .usual { fill: var(--usual); } .raised { fill: var(--raised); } .high { fill: var(--high); }
+.grid { stroke: var(--soft); stroke-dasharray: 3 3; opacity: .6; }
+.hit { fill: transparent; cursor: pointer; }
+.picked { fill: var(--line); }
+.mark { fill: var(--ink); }
+table { width: 100%; border-collapse: collapse; font-size: 16px; }
+td, th { padding: 9px 0; border-top: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+th { font-weight: 400; color: var(--soft); font-size: 13px; border-top: 0; padding-top: 0; }
+td + td, th + th { padding-left: 12px; white-space: nowrap; }
+td:first-child, th:first-child { text-align: left; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; }
+.dot.low { background: var(--low); } .dot.usual { background: var(--usual); } .dot.raised { background: var(--raised); } .dot.high { background: var(--high); }
+.note { border-left: 4px solid var(--raised); padding-left: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+.stack { display: grid; gap: 8px; }
