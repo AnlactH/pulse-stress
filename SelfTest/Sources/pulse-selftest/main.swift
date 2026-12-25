@@ -708,6 +708,19 @@ let documentedSleep = HealthAPIClient.parseSleep(jsonDict(#"""
 """#))
 check(documentedSleep?.isMainSleep == true, "Main sleep from metadata")
 
+// MARK: Sign-in lifetime
+
+let tokenNow = Date(timeIntervalSince1970: 1_800_000_000)
+func tokenResponse(_ json: String) -> GoogleAuth.TokenResponse? {
+    try? JSONDecoder().decode(GoogleAuth.TokenResponse.self, from: Data(json.utf8))
+}
+let testingToken = tokenResponse(#"{"access_token":"a","refresh_token":"r","expires_in":3599,"refresh_token_expires_in":604799}"#)
+check(testingToken?.refreshExpiry(from: tokenNow) == tokenNow.addingTimeInterval(604_799), "Testing mode: sign-in end is read from Google's answer")
+let lastingToken = tokenResponse(#"{"access_token":"a","refresh_token":"r","expires_in":3599}"#)
+check(lastingToken != nil && lastingToken?.refreshExpiry(from: tokenNow) == nil, "Lasting sign-in: no end date, so no weekly reminder")
+let oldTokens = try? JSONDecoder().decode(TokenSet.self, from: Data(#"{"accessToken":"a","refreshToken":"r","expiry":0}"#.utf8))
+check(oldTokens != nil && oldTokens?.refreshExpiry == nil, "Sign-ins saved by older versions still load")
+
 // MARK: Time filters
 
 let filterDay = DayKey.date(from: "2026-07-17")!

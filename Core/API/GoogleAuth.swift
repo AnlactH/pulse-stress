@@ -84,11 +84,15 @@ public struct TokenSet: Codable, Sendable {
     public var accessToken: String
     public var refreshToken: String?
     public var expiry: Date
+    /// When the sign-in itself ends. Google only sends this for time-limited
+    /// sign-ins (testing mode); nil means it stays valid.
+    public var refreshExpiry: Date?
 
-    public init(accessToken: String, refreshToken: String?, expiry: Date) {
+    public init(accessToken: String, refreshToken: String?, expiry: Date, refreshExpiry: Date? = nil) {
         self.accessToken = accessToken
         self.refreshToken = refreshToken
         self.expiry = expiry
+        self.refreshExpiry = refreshExpiry
     }
 
     public var isExpiringSoon: Bool {
@@ -193,7 +197,8 @@ public final class GoogleAuth: @unchecked Sendable {
         let tokens = TokenSet(
             accessToken: response.accessToken,
             refreshToken: response.refreshToken,
-            expiry: Date().addingTimeInterval(response.expiresIn ?? 3600)
+            expiry: Date().addingTimeInterval(response.expiresIn ?? 3600),
+            refreshExpiry: response.refreshExpiry(from: Date())
         )
         store(tokens)
         return tokens
@@ -221,7 +226,8 @@ public final class GoogleAuth: @unchecked Sendable {
         let updated = TokenSet(
             accessToken: response.accessToken,
             refreshToken: response.refreshToken ?? refreshToken,
-            expiry: Date().addingTimeInterval(response.expiresIn ?? 3600)
+            expiry: Date().addingTimeInterval(response.expiresIn ?? 3600),
+            refreshExpiry: response.refreshExpiry(from: Date()) ?? current.refreshExpiry
         )
         store(updated)
         return updated
@@ -259,15 +265,21 @@ public final class GoogleAuth: @unchecked Sendable {
         }
     }
 
-    private struct TokenResponse: Decodable {
-        let accessToken: String
-        let refreshToken: String?
-        let expiresIn: Double?
+    public struct TokenResponse: Decodable, Sendable {
+        public let accessToken: String
+        public let refreshToken: String?
+        public let expiresIn: Double?
+        public let refreshTokenExpiresIn: Double?
+
+        public func refreshExpiry(from now: Date) -> Date? {
+            refreshTokenExpiresIn.map { now.addingTimeInterval($0) }
+        }
 
         enum CodingKeys: String, CodingKey {
             case accessToken = "access_token"
             case refreshToken = "refresh_token"
             case expiresIn = "expires_in"
+            case refreshTokenExpiresIn = "refresh_token_expires_in"
         }
     }
 

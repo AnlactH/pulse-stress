@@ -26,6 +26,8 @@ All notable changes to this project are documented here. The format is based on
 - Time filters use `<` for the end. Google does not list `<=` as supported, which could
   make older days of heart rate and steps come back empty. Pages are larger and requests
   stay within the limit for unverified apps.
+- Setup uses Google's Personal mode, whose sign-in does not expire every 7 days. The
+  reconnect reminder only appears when Google sends an end date.
 - Workout name, heart rate and calories, and the main-sleep flag, are read from the
   documented fields.
 - HRV is read from the field names Google documents. Before, HRV could stay empty.

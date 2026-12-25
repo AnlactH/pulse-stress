@@ -550,8 +550,8 @@ final class AppModel {
             }
             _ = try await auth.exchange(code: code, pkce: pkce, config: config)
             connectedAt = Date()
-            if notificationsEnabled, let connectedAt {
-                PulseNotifications.scheduleTokenExpiry(connectedAt: connectedAt, language: language)
+            if notificationsEnabled {
+                PulseNotifications.scheduleTokenExpiry(expiry: auth.tokens?.refreshExpiry, language: language)
                 scheduleBackgroundRefresh()
             }
             if demoMode {
@@ -677,7 +677,7 @@ final class AppModel {
             let granted = await PulseNotifications.requestAuthorization()
             notificationsEnabled = granted
             if granted {
-                if let connectedAt { PulseNotifications.scheduleTokenExpiry(connectedAt: connectedAt, language: language) }
+                PulseNotifications.scheduleTokenExpiry(expiry: auth.tokens?.refreshExpiry, language: language)
                 scheduleBackgroundRefresh()
             }
         } else {

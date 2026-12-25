@@ -45,31 +45,34 @@ type never blocks the rest.
 Every user runs their own Google Cloud project. There is no shared backend or API key
 in this repository.
 
-1. **Create a project:** [console.cloud.google.com](https://console.cloud.google.com),
-   new project, for example `pulse-personal`.
+**Personal mode** is Google's setup for apps only you use. The sign-in does not expire
+after 7 days, and there is no verification or "unverified app" warning.
+
+1. **Create the project and iOS client ID in one step:** open the
+   [Personal mode page](https://console.cloud.google.com/auth/overview/personal), signed in
+   with the **same Google account you use in the Google Health app**.
+   - Application type **iOS**.
+   - Bundle ID: the one Pulse shows on its *Connect Google Health* screen (sideloading
+     tools change it), or the one in `project.yml` if you build with Xcode.
+   - Copy the client ID, it looks like `1234567890-abc….apps.googleusercontent.com`.
+     No client secret is needed (PKCE).
 2. **Enable the API:** [API library](https://console.developers.google.com/apis/library/health.googleapis.com),
-   pick **Google Health API**, then *Enable*.
-3. **OAuth consent screen** (Google Auth Platform, Branding/Audience):
-   - User type **External**, publishing status **Testing**
-   - Under **Audience → Test users** add your own Google address.
-4. **Grant scopes** (Google Auth Platform → **Data Access** → "Add or remove scopes",
-   search for "Google Health API"). These four read scopes:
+   check that the new project is selected at the top, pick **Google Health API**, then
+   *Enable*.
+3. **If sign-in complains about scopes**, add these four under Google Auth Platform →
+   **Data Access** → "Add or remove scopes":
    - `…/auth/googlehealth.health_metrics_and_measurements.readonly`
    - `…/auth/googlehealth.sleep.readonly`
    - `…/auth/googlehealth.activity_and_fitness.readonly`
    - `…/auth/googlehealth.profile.readonly`
-5. **Create an iOS client ID:** APIs & Services → **Credentials** →
-   *Create Credentials* → *OAuth client ID* → application type **iOS** → bundle ID
-   matching the one in `project.yml` (default `net.dehlwes.pulse`, change it to your
-   own reverse-domain id when you fork). Sideloaded the IPA? Then use the bundle ID
-   that Pulse shows on its *Connect Google Health* screen, the sideloading tool
-   changes it. Copy the generated client ID, it looks like
-   `1234567890-abc….apps.googleusercontent.com`. No client secret is needed (PKCE).
 
-> **Testing mode note:** while the project sits in "Testing", refresh tokens expire
-> after **7 days**. Pulse surfaces this as a "Reconnect" hint, one tap and you are set.
-> Publishing the project would require Google verification for the restricted health
-> scopes, which is not worth it for personal use.
+> **Not confirmed yet:** Google documents Personal mode for iOS apps in general, but its
+> Health API guide only describes the *External* type. If Personal mode is refused, create
+> a separate project with user type **External**, add the scopes above and an iOS client,
+> then press **Publish app** under *Audience*. Google shows an "unverified app" warning
+> once at sign-in. Published sign-ins generally don't expire unless revoked or unused for
+> about six months. Left in **Testing**, the sign-in ends every 7 days. An External project
+> cannot be switched to Personal later.
 
 ---
 
@@ -262,8 +265,10 @@ throttled to stay under Google's limit of 300 requests per minute per user.
 
 ## Troubleshooting
 
-- **"Sign-in expired, please reconnect"**: normal in testing mode (7 days), just
-  reconnect.
+- **"Sign-in expired, please reconnect"**: just reconnect. If it happens every 7 days,
+  your Google project is in testing mode, see Part 1.
+- **`client_user_mismatch` at login**: a Personal mode project only accepts the Google
+  account that created it.
 - **HTTP 403 during sync**: the Google Health API is not enabled in your cloud project,
   or the scope was not added on the Data Access page.
 - **`access_denied` at login**: your address is missing under *Audience → Test users*.

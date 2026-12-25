@@ -84,12 +84,12 @@ enum PulseNotifications {
         center.removePendingNotificationRequests(withIdentifiers: [bedtimeID])
     }
 
-    /// Warnung ~6,5 Tage nach dem Verbinden (bevor das Refresh-Token abläuft).
-    static func scheduleTokenExpiry(connectedAt: Date, language: PulseLanguage) {
+    /// Warnung 12 Stunden bevor die Google-Anmeldung abläuft. Ohne Ablaufdatum
+    /// (Personal-Modus oder veröffentlicht) gibt es keine Warnung.
+    static func scheduleTokenExpiry(expiry: Date?, language: PulseLanguage) {
         let de = (language == .de)
         cancelTokenExpiry()
-        let fireDate = connectedAt.addingTimeInterval(6.5 * 24 * 3600)
-        guard fireDate > Date() else { return }
+        guard let fireDate = expiry?.addingTimeInterval(-12 * 3600), fireDate > Date() else { return }
         let content = UNMutableNotificationContent()
         content.title = de ? "Google-Verbindung läuft bald ab" : "Google connection expires soon"
         content.body = de ? "Im Testing-Modus alle 7 Tage. Öffne Pulse und tippe auf „Neu verbinden“." : "Every 7 days in testing mode. Open Pulse and tap Reconnect."

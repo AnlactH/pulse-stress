@@ -70,7 +70,7 @@ struct SettingsView: View {
         } header: {
             Text("Google Health")
         } footer: {
-            Text(model.loc("Hinweis: Solange dein Google-Cloud-Projekt im Status „Testing“ ist, läuft die Anmeldung alle 7 Tage ab und muss per „Neu verbinden“ erneuert werden.", "Note: while your Google Cloud project is in Testing status, the sign-in expires every 7 days and must be renewed via Reconnect."))
+            Text(model.loc("Im Personal-Modus bleibt die Google-Anmeldung bestehen. Nur im Status „Testing“ läuft sie alle 7 Tage ab und muss per „Neu verbinden“ erneuert werden.", "With a Personal mode Google project the sign-in stays valid. Only projects in Testing status expire every 7 days and need Reconnect."))
         }
     }
 

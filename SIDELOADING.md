@@ -46,7 +46,7 @@ The sideloading tool gives the app a bundle ID unique to your Apple ID, usually
 
 1. Open Pulse and tap **Connect Google Health**. The screen shows **Bundle ID of this
    app**, long-press to copy it.
-2. Follow [`SETUP.md`](SETUP.md), Part 1. In step 5 (iOS client ID) enter the bundle
+2. Follow [`SETUP.md`](SETUP.md), Part 1. In step 1 enter the bundle
    ID from Pulse instead of `net.dehlwes.pulse`.
 3. Paste the client ID into Pulse and sign in.
 
@@ -62,8 +62,8 @@ welcome screen works right away.
 - **App limits (free Apple ID).** At most 3 sideloaded apps can be active at once (the
   sideloading app itself counts) and 10 new app IDs can be registered per 7 days.
   Pulse uses 2 app IDs: the app and the widget.
-- **Google testing mode.** Sign-in expires after 7 days, one tap on *Reconnect*. Same as
-  the Xcode build, see [`SETUP.md`](SETUP.md).
+- **Google sign-in.** Stays valid with a Personal mode project. Only projects in testing
+  mode expire after 7 days, see [`SETUP.md`](SETUP.md).
 - **Widget.** Supported. The tools register their own App Group for your team and Pulse
   picks it up. If the widget stays empty, open Pulse once and pull to refresh; if it is
   still empty, open an issue with the tool and its version.
