@@ -689,6 +689,35 @@ let hrvDailyPoint = jsonDict(#"""
 """#)
 check(JSONExtract.firstDouble(in: hrvDailyPoint, keys: SyncEngine.hrvDailyKeys) == 47.5, "Daily HRV: documented average field is read")
 
+// MARK: Documented workout and sleep fields
+
+let documentedWorkout = HealthAPIClient.parseExercise(jsonDict(#"""
+{ "exercise": {
+    "interval": { "startTime": "2026-07-17T17:30:00Z", "endTime": "2026-07-17T18:15:00Z" },
+    "exerciseType": "RUNNING", "displayName": "Evening run",
+    "metricsSummary": { "caloriesKcal": 410, "averageHeartRateBeatsPerMinute": "151" }
+} }
+"""#))
+check(documentedWorkout?.name == "Evening run", "Workout name from displayName")
+check(documentedWorkout?.averageHR == 151 && documentedWorkout?.calories == 410, "Workout heart rate and calories from metricsSummary")
+let documentedSleep = HealthAPIClient.parseSleep(jsonDict(#"""
+{ "sleep": {
+    "interval": { "startTime": "2026-07-16T22:45:00Z", "endTime": "2026-07-17T06:30:00Z" },
+    "metadata": { "mainSleep": true, "nap": false }
+} }
+"""#))
+check(documentedSleep?.isMainSleep == true, "Main sleep from metadata")
+
+// MARK: Time filters
+
+let filterDay = DayKey.date(from: "2026-07-17")!
+let dayFilter = HealthAPIClient.rangeFilter(fieldPath: "x.date", start: filterDay, end: filterDay.addingTimeInterval(3600), timeFormat: .civilDate)
+check(dayFilter.filter == "x.date >= \"2026-07-17\" AND x.date < \"2026-07-18\"", "Daily filter: end is exclusive and still includes today")
+for format in [HealthAPIClient.TimeFilterFormat.physical, .civilDateTime] {
+    let filter = HealthAPIClient.rangeFilter(fieldPath: "x.t", start: filterDay, end: filterDay.addingTimeInterval(3600), timeFormat: format).filter
+    check(filter.contains(" >= ") && filter.contains(" < ") && !filter.contains("<="), "Time filter uses only the operators Google supports")
+}
+
 let stepBase = DayKey.date(from: "2026-07-17")!
 let stepMinutes = SyncEngine.groupStepsByMinute([
     SamplePoint(time: stepBase, value: 20),

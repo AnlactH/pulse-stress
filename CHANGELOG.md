@@ -23,6 +23,11 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Time filters use `<` for the end. Google does not list `<=` as supported, which could
+  make older days of heart rate and steps come back empty. Pages are larger and requests
+  stay within the limit for unverified apps.
+- Workout name, heart rate and calories, and the main-sleep flag, are read from the
+  documented fields.
 - HRV is read from the field names Google documents. Before, HRV could stay empty.
 - The home-screen widget keeps working after sideloading: the App Group is taken from
   what the signing tool registered instead of a fixed name.

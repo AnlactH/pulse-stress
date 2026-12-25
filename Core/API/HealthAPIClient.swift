@@ -41,11 +41,12 @@ public final class HealthAPIClient: @unchecked Sendable {
     private let lock = NSLock()
     private var workingVariant: [String: ReadVariant] = [:]
 
-    // Globale Drossel: Google erlaubt 300 Requests/min pro Nutzer (~5/s).
+    // Globale Drossel: Google erlaubt 300 Requests/min pro Nutzer (~5/s), für
+    // nicht verifizierte Apps (wie hier) nur 2,5/s.
     // Alle Requests – auch parallele – halten einen Mindestabstand ein; ein
     // 429 verschiebt das Zeitfenster für ALLE Tasks nach hinten (Cooldown).
     private var nextAllowedRequest = Date.distantPast
-    private let minRequestInterval: TimeInterval = 0.25
+    private let minRequestInterval: TimeInterval = 0.4
 
     public init(auth: GoogleAuth, config: GoogleOAuthConfig, session: URLSession = .shared) {
         self.auth = auth
@@ -97,20 +98,9 @@ public final class HealthAPIClient: @unchecked Sendable {
         timeFormat: TimeFilterFormat = .physical
     ) async throws -> [[String: Any]] {
         let fieldPath = "\(JSONExtract.snakeCase(payloadKey)).\(filterField)"
-        let startValue: String
-        let endValue: String
-        switch timeFormat {
-        case .physical:
-            startValue = Self.filterFormatter.string(from: start)
-            endValue = Self.filterFormatter.string(from: end)
-        case .civilDate:
-            startValue = DayKey.string(from: start)
-            endValue = DayKey.string(from: end)
-        case .civilDateTime:
-            startValue = Self.civilDateTimeFormatter.string(from: start)
-            endValue = Self.civilDateTimeFormatter.string(from: end)
-        }
-        let rangeFilter = "\(fieldPath) >= \"\(startValue)\" AND \(fieldPath) <= \"\(endValue)\""
+        let (startValue, rangeFilter) = Self.rangeFilter(
+            fieldPath: fieldPath, start: start, end: end, timeFormat: timeFormat
+        )
         let fromFilter = "\(fieldPath) >= \"\(startValue)\""
 
         let variants: [ReadVariant]
@@ -139,6 +129,31 @@ public final class HealthAPIClient: @unchecked Sendable {
         throw APIError.allVariantsFailed(lastError.map { "\($0.localizedDescription)" } ?? "unbekannt")
     }
 
+    /// Google accepts only `>=` and `<` in time filters, so the end is always
+    /// exclusive. Daily types are filtered by date and need the following day
+    /// as their end, otherwise today would be missing.
+    public static func rangeFilter(
+        fieldPath: String,
+        start: Date,
+        end: Date,
+        timeFormat: TimeFilterFormat
+    ) -> (startValue: String, filter: String) {
+        let startValue: String
+        let endValue: String
+        switch timeFormat {
+        case .physical:
+            startValue = filterFormatter.string(from: start)
+            endValue = filterFormatter.string(from: end)
+        case .civilDate:
+            startValue = DayKey.string(from: start)
+            endValue = DayKey.addDays(DayKey.string(from: end), 1)
+        case .civilDateTime:
+            startValue = civilDateTimeFormatter.string(from: start)
+            endValue = civilDateTimeFormatter.string(from: end)
+        }
+        return (startValue, "\(fieldPath) >= \"\(startValue)\" AND \(fieldPath) < \"\(endValue)\"")
+    }
+
     private func fetchPaginated(type: String, filter: String, reconcile: Bool) async throws -> [[String: Any]] {
         var results: [[String: Any]] = []
         var pageToken: String?
@@ -147,7 +162,7 @@ public final class HealthAPIClient: @unchecked Sendable {
         repeat {
             var query: [URLQueryItem] = [
                 URLQueryItem(name: "filter", value: filter),
-                URLQueryItem(name: "pageSize", value: "1000"),
+                URLQueryItem(name: "pageSize", value: "10000"),
             ]
             if let pageToken {
                 query.append(URLQueryItem(name: "pageToken", value: pageToken))
@@ -158,7 +173,8 @@ public final class HealthAPIClient: @unchecked Sendable {
                 ?? (json["data_points"] as? [[String: Any]])
                 ?? []
             results.append(contentsOf: points)
-            pageToken = json["nextPageToken"] as? String
+            // Documented as empty on the last page.
+            pageToken = (json["nextPageToken"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             pages += 1
         } while pageToken != nil && pages < 60
 
@@ -312,7 +328,8 @@ public final class HealthAPIClient: @unchecked Sendable {
         }
 
         let id = (point["name"] as? String) ?? "sleep-\(Int(start.timeIntervalSince1970))"
-        let isMain = (payload["isMainSleep"] as? Bool) ?? false
+        let metadata = payload["metadata"] as? [String: Any]
+        let isMain = (metadata?["mainSleep"] as? Bool) ?? (payload["isMainSleep"] as? Bool) ?? false
 
         return SleepSession(
             id: id,
@@ -349,12 +366,13 @@ public final class HealthAPIClient: @unchecked Sendable {
               let end = JSONExtract.date(from: interval["endTime"]) ?? JSONExtract.firstDate(in: payload, keys: ["endTime"]) else {
             return nil
         }
-        let name = (payload["activityName"] as? String)
+        let name = (payload["displayName"] as? String)
+            ?? (payload["activityName"] as? String)
             ?? (payload["activityType"] as? String)
             ?? (payload["name"] as? String)
             ?? "Workout"
-        let avgHR = JSONExtract.firstDouble(in: payload, keys: ["averageHeartRate", "avgHeartRate", "averageHeartRateBpm"])
-        let calories = JSONExtract.firstDouble(in: payload, keys: ["calories", "caloriesBurned", "activeCalories"])
+        let avgHR = JSONExtract.firstDouble(in: payload, keys: ["averageHeartRateBeatsPerMinute", "averageHeartRate", "avgHeartRate", "averageHeartRateBpm"])
+        let calories = JSONExtract.firstDouble(in: payload, keys: ["caloriesKcal", "calories", "caloriesBurned", "activeCalories"])
         let id = (point["name"] as? String) ?? "\(start.timeIntervalSince1970)-\(name)"
         return Workout(id: id, name: name, start: start, end: end, averageHR: avgHR, calories: calories)
     }
