@@ -1,5 +1,5 @@
 import { WINDOW, addDays, agreement, analyze, dayKey, dayStart, levelOf, measuredAt } from './engine.mjs';
-import { api, finishSignIn, forgetToken, redirectURI, secret, setSecret, signIn, signOut, signedIn, staysSignedIn } from './health.mjs';
+import { api, awaitingCode, finishSignIn, forgetToken, pasteCode, redirectURI, secret, setSecret, signIn, signOut, signedIn, snapshot, staysSignedIn, takeAnswer } from './health.mjs';
 import { sync } from './sync.mjs';
 import { demoData } from './demo.mjs';
 
@@ -40,6 +40,7 @@ const maxHR = () => 208 - 0.7 * (Number(data.age) || 30);
 // MARK: Parts of the page
 
 const scoreBlock = (day) => {
+  if (day?.daytime.status === 'calibrating') return learning(day);
   if (day?.score == null) return `<p class="verdict">No score yet</p><p class="soft">${esc(why(day))}</p>`;
   const score = Math.round(day.score);
   const parts = [
@@ -51,6 +52,16 @@ const scoreBlock = (day) => {
     <div class="ends"><span>Calm</span><span>50 = your normal</span><span>High</span></div>
     ${day.daytime.score == null ? `<p class="soft">${esc(why(day))}</p>` : ''}`;
 };
+
+function learning(day) {
+  const had = day.daytime.days;
+  const left = 5 - had;
+  const when = day.date !== dayKey(Date.now()) ? 'There were too few earlier days for a score on this day.'
+    : `Your Fitbit is connected. The first score needs 5 earlier days to compare with and should come ${left === 1 ? 'tomorrow' : `in about ${left} days`}, if you keep wearing the band.`;
+  return `<p class="verdict">Learning your normal: ${had} of 5 days</p>
+    <div class="steps" aria-hidden="true">${Array.from({ length: 5 }, (_, i) => `<i class="${i < had ? 'done' : ''}"></i>`).join('')}</div>
+    <p class="soft">${when}</p>`;
+}
 
 function why(day) {
   if (!day) return 'No data for this day. Wear your Fitbit, open the Google Health app so it syncs, then tap Sync here.';
@@ -91,15 +102,34 @@ function timeline(key, day) {
     <div class="stack">${list}</div></section>`;
 }
 
+/** Plain readings for the first days, when there is nothing to compare them with. */
+function readings(key) {
+  const d = data.days[key];
+  if (!d) return '';
+  const night = (d.sleeps ?? []).reduce((a, b) => (b.asleep > (a?.asleep ?? 0) ? b : a), null);
+  const still = (d.rest ?? []).map((w) => w.bpm).sort((a, b) => a - b);
+  const rows = [
+    night && ['Sleep', `${Math.floor(night.asleep / 60)} h ${Math.round(night.asleep % 60)} min`],
+    d.hrv != null && ['Heart rate variability', `${Math.round(d.hrv)} ms`],
+    d.rhr != null && ['Resting heart rate', `${Math.round(d.rhr)} bpm`],
+    d.resp != null && ['Breaths per minute', d.resp.toFixed(1)],
+    d.temp != null && ['Skin temperature', degrees(d.temp)],
+    still.length && ['Heart rate while sitting still', `${Math.round(still[still.length >> 1])} bpm`],
+  ].filter(Boolean);
+  if (!rows.length) return '';
+  return `<section><h2>Readings from your Fitbit</h2><table>${rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('')}</table></section>`;
+}
+const degrees = (v) => (/^en-US/.test(navigator.language) ? `${(v * 1.8 + 32).toFixed(1)} °F` : `${v.toFixed(1)} °C`);
+
 function lastNight(day) {
   const parts = day?.night.components ?? [];
-  if (!parts.length) return '';
+  if (!parts.length) return readings(picked);
   const info = {
     hrv: ['Heart rate variability', (v) => `${Math.round(v)} ms`],
     rhr: ['Resting heart rate', (v) => `${Math.round(v)} bpm`],
     sleep: ['Sleep vs need', (v) => `${Math.round(v)}%`],
     resp: ['Breaths per minute', (v) => v.toFixed(1)],
-    temp: ['Skin temperature', (v) => (/^en-US/.test(navigator.language) ? `${(v * 1.8 + 32).toFixed(1)} °F` : `${v.toFixed(1)} °C`)],
+    temp: ['Skin temperature', degrees],
   };
   const rows = parts.map((c) => {
     const [name, format] = info[c.signal];
@@ -144,37 +174,46 @@ const settings = () => `<details id="settings"><summary>Settings</summary>
   <label>Your age (used to tell exercise from stress)<input id="age" type="number" inputmode="numeric" min="10" max="110" value="${esc(data.age)}"></label>
   <label>Google client ID<input id="client" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(data.clientId)}"></label>
   <div class="row"><button data-do="settings">Save</button><button data-do="wipe">Delete everything on this phone</button></div>
-  ${staysSignedIn() ? '<div class="row"><button data-do="copySecret">Copy client secret for the widget</button></div>' : ''}
+  ${staysSignedIn() ? '<p>Signed in. This page renews it by itself.</p><div class="row"><button data-do="copySecret">Copy client secret for the widget</button></div>' : ''}
   <p><a href="widget.html">Add a Home Screen widget</a></p>
   <p class="soft">Your readings go straight from Google to this phone and stay here. The score shows how worked up your body is, not why: coffee, illness, heat and excitement raise it too. It is not medical advice.</p></details>`;
 
-const secretField = `<label>Client secret<input id="secret" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
+const secretField = () => `<label>Client secret<input id="secret" type="password" ${secret() ? 'placeholder="Saved on this phone"' : ''} autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
 const secretHelp = `Find it in your <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Google project</a>: open Stress tracker, tap Add secret and copy the new one. Treat it like a password. It is stored only on this phone and sent only to Google.`;
 
 const stay = () => (staysSignedIn() ? '' : `<section><h2>Stay signed in</h2>
   <p>Google asks you to sign in again every hour. Add your client secret once and this page renews the sign-in by itself.</p>
-  ${secretField}<button class="main" data-do="stay">Stay signed in</button><p class="soft">${secretHelp}</p></section>`);
+  ${secretField()}<button class="main" data-do="stay">Stay signed in</button><p class="soft">${secretHelp}</p></section>`);
+
+const finish = () => (awaitingCode() ? `<section><h2>Finish signing in</h2>
+  <p>If Google left you with a code, paste it here.</p>
+  <label>Code<input id="code" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <button class="main" data-do="paste">Finish</button></section>` : '');
 
 const welcome = () => `<header><h1>Stress</h1></header>
-  ${note ? `<section><p class="note">${esc(note)}</p></section>` : ''}
+  ${note ? `<section><p class="note">${esc(note)}</p></section>` : ''}${finish()}
   <section><p class="verdict">See how stressed your body is, using your Fitbit.</p>
   <p>You get one score a day. 50 is your own normal, higher means more stress.</p>
   <button data-do="demo">Look around with sample data</button></section>
   <section><h2>Connect your Fitbit</h2>
   <label>Google client ID<input id="client" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="…apps.googleusercontent.com" value="${esc(data.clientId)}"></label>
-  ${secretField}
+  ${secretField()}
   <button class="main" data-do="connect">Connect Google Health</button>
   <p class="soft">The secret keeps you signed in. Without it, Google asks again every hour. ${secretHelp}</p>
   <p class="soft">You make the ID once, in your own Google account. Address to enter there: <br><b>${esc(redirectURI())}</b></p></section>`;
 
+let drawn = '';
+const stored = () => snapshot() + localStorage.getItem(STORE);
+
 function render() {
+  drawn = stored();
   if (!demo && !data.syncedAt && !busy) { app.innerHTML = welcome(); return; }
   const day = results[picked];
   const synced = data.syncedAt ? `Updated ${dayKey(data.syncedAt) === dayKey(Date.now()) ? clock(data.syncedAt) : dayName(dayKey(data.syncedAt))}` : '';
   app.innerHTML = `<header><div><h1>${esc(dayName(picked))}</h1><p class="soft">${esc(demo ? 'Sample data' : synced)}</p></div>
     ${demo ? '<button data-do="leave">Close sample</button>' : `<button class="main" data-do="sync" ${busy ? 'disabled' : ''}>Sync</button>`}</header>
     ${busy ? `<section aria-live="polite"><p id="progress">${esc(busy)}</p></section>` : ''}
-    ${note ? `<section><p class="note">${esc(note)}</p></section>` : ''}
+    ${note ? `<section><p class="note">${esc(note)}</p></section>` : ''}${demo ? '' : finish()}
     <section>${scoreBlock(day)}</section>
     ${picked === dayKey(Date.now()) ? feelings() : ''}
     ${timeline(picked, day)}${lastNight(day)}${trend()}${demo ? '' : stay() + settings()}`;
@@ -208,7 +247,7 @@ async function runSync() {
 
 const startSync = () => (signedIn() ? runSync() : signIn(data.clientId, Boolean(data.syncedAt)));
 const readClient = () => document.getElementById('client').value.trim();
-const readSecret = () => document.getElementById('secret').value.trim();
+const readSecret = () => document.getElementById('secret').value.trim() || secret();
 const validClient = (id) => /^[\w-]+\.apps\.googleusercontent\.com$/.test(id);
 
 const actions = {
@@ -226,6 +265,13 @@ const actions = {
     if (!readSecret()) { note = 'Please paste your client secret first.'; render(); scrollTo({ top: 0 }); return; }
     setSecret(data.clientId, readSecret());
     startSync();
+  },
+  async paste() {
+    const done = await pasteCode(document.getElementById('code').value);
+    if (done === 'ok') { runSync(); return; }
+    note = done.error;
+    render();
+    scrollTo({ top: 0 });
   },
   async copySecret() {
     try { await navigator.clipboard.writeText(secret()); note = 'Client secret copied. Paste it only into Scriptable.'; } catch { note = 'Copying was blocked. Please try again.'; }
@@ -287,20 +333,42 @@ app.addEventListener('keydown', (event) => {
 
 // The Scriptable widget's sign-in also comes back to this page. It is only
 // passed on: the code is useless without the secret stored in Scriptable.
-function widgetAnswer() {
-  const answer = new URLSearchParams(location.hash.slice(1));
-  if (!answer.get('state')?.startsWith('widget-')) return false;
-  history.replaceState(null, '', location.pathname);
-  const pass = ['code', 'state', 'error'].filter((k) => answer.has(k)).map((k) => `${k}=${encodeURIComponent(answer.get(k))}`).join('&');
+function widgetAnswer(answer) {
+  if (!answer?.state.startsWith('widget-')) return false;
+  const pass = ['code', 'state', 'error'].filter((k) => answer[k]).map((k) => `${k}=${encodeURIComponent(answer[k])}`).join('&');
   app.innerHTML = `<header><h1>One last step</h1></header><section><p>Google is done. Go back to Scriptable to finish your widget.</p>
     <a class="button main" href="scriptable:///run/Stress%20Widget?${esc(pass)}">Open Scriptable</a></section>`;
   return true;
 }
 
-const forWidget = widgetAnswer();
-const answer = forWidget ? null : await finishSignIn();
+function showCode(code) {
+  app.innerHTML = `<header><h1>Almost done</h1></header><section><p>Google is done, but your iPhone opened this in a separate window. Copy the code, open <b>Stress</b> from your Home Screen and paste it there within a few minutes.</p>
+    <button class="main" id="hand">Copy the code</button><p class="soft" id="handed" aria-live="polite"></p></section>`;
+  document.getElementById('hand').addEventListener('click', async () => {
+    let text = 'Copied. Now open Stress from your Home Screen and paste it under “Finish signing in”.';
+    try { await navigator.clipboard.writeText(code); } catch { text = 'Copying was blocked. Please tap again.'; }
+    document.getElementById('handed').textContent = text;
+  });
+}
+
+/** Coming back to the app: take over what another window did, then update. */
+function resume() {
+  if (demo || busy || document.visibilityState === 'hidden') return;
+  if (stored() !== drawn) { data = load(); compute(); render(); }
+  if (staysSignedIn() && Date.now() - (data.syncedAt ?? 0) > 15 * 60_000) runSync();
+}
+
+const given = takeAnswer();
+const forWidget = widgetAnswer(given);
+const answer = forWidget ? null : await finishSignIn(given);
 compute();
 if (forWidget) { /* already drawn */ }
 else if (answer === 'retry') signIn(data.clientId, false);
 else if (answer === 'ok') runSync();
-else { note = answer?.error ?? null; render(); }
+else if (answer?.handOver) showCode(answer.handOver);
+else { note = answer?.error ?? null; render(); resume(); }
+if (!forWidget && !answer?.handOver) {
+  document.addEventListener('visibilitychange', resume);
+  addEventListener('pageshow', (event) => { if (event.persisted) resume(); });
+  addEventListener('storage', resume);
+}

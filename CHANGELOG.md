@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format is based on
 
 - `web/`: a stress-only tracker that runs as a web page. No install or signing, same scoring,
   data goes from Google straight to the phone. With a client secret it renews its own sign-in.
+  The first days show plain readings and how many days are left until the first score.
 - `widget/`: a Home Screen and Lock Screen stress widget for the free app Scriptable. Setup
   guide on the web tracker's `widget.html`.
 - **Stress score** (0–100, 50 = your normal) from the night and from heart rate at rest

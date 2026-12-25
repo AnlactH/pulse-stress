@@ -63,11 +63,11 @@ check(agreement(felt(5, [80, 85, 90, 82, 88])) === null, 'One group only: no sta
 
 const saved = new Map([['pulse-stress.token', JSON.stringify({ value: 'fake', expires: Date.now() + H })]]);
 globalThis.localStorage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, v), removeItem: (k) => saved.delete(k) };
-globalThis.location = { origin: 'https://example.test', pathname: '/app/', hash: '' };
-globalThis.history = { replaceState: () => { location.hash = ''; } };
+globalThis.location = { origin: 'https://example.test', pathname: '/app/', hash: '', search: '' };
+globalThis.history = { replaceState: () => { location.hash = ''; location.search = ''; } };
 const realTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (f) => realTimeout(f, 0); // skips the request spacing
-const { api, signIn, finishSignIn, token, setSecret, secret, signedIn, staysSignedIn, signOut } = await import('../../web/health.mjs');
+const { api, signIn, finishSignIn, token, setSecret, secret, signedIn, staysSignedIn, signOut, awaitingCode, pasteCode } = await import('../../web/health.mjs');
 const { sync } = await import('../../web/sync.mjs');
 
 const today = dayKey(Date.now());
@@ -120,7 +120,9 @@ check(Date.now() - Date.parse(reload) < 93 * M, 'Only the missing 90 minutes are
 // MARK: Sign-in answer
 
 const scope = ['health_metrics_and_measurements', 'sleep', 'activity_and_fitness'].map((s) => `https://www.googleapis.com/auth/googlehealth.${s}.readonly`).join(' ');
-const answer = (hash, pending) => { saved.delete('pulse-stress.token'); saved.set('pulse-stress.signin', JSON.stringify(pending)); location.hash = `#${new URLSearchParams(hash)}`; return finishSignIn(); };
+// As seen at the real Google: a token comes behind a #, a code always behind a ?.
+const arrive = (values) => { location[values.code ? 'search' : 'hash'] = `${values.code ? '?' : '#'}${new URLSearchParams({ iss: 'https://accounts.google.com', ...values })}`; };
+const answer = (hash, pending) => { saved.delete('pulse-stress.token'); saved.set('pulse-stress.signin', JSON.stringify(pending)); arrive(hash); return finishSignIn(); };
 check(await answer({ state: 'a', access_token: 't', expires_in: 3600, scope }, { state: 'a' }) === 'ok' && token() === 't' && location.hash === '', 'Sign-in is stored and removed from the address');
 check((await answer({ state: 'b', access_token: 't', scope }, { state: 'a' })).error && !token(), 'Sign-in with a wrong state is refused');
 check((await answer({ state: 'a', access_token: 't', scope: '' }, { state: 'a' })).error && !token(), 'Missing permissions are explained');
@@ -141,8 +143,8 @@ setSecret(ID, 'hush');
 check(!signedIn(), 'A new secret first needs one sign-in');
 signIn(ID, true);
 const long = Object.fromEntries(opened.searchParams);
-check(long.response_type === 'code' && long.response_mode === 'fragment' && long.access_type === 'offline' && long.prompt === 'consent' && !opened.href.includes('hush'), 'With a secret, a lasting sign-in is requested and the secret is not in the address');
-check(await lasting({ access_token: 'A1', refresh_token: 'R1', expires_in: 3599, scope }) === 'ok' && token() === 'A1' && staysSignedIn(), 'Lasting sign-in is stored');
+check(long.response_type === 'code' && long.access_type === 'offline' && long.prompt === 'consent' && !opened.href.includes('hush'), 'With a secret, a lasting sign-in is requested and the secret is not in the address');
+check(await lasting({ access_token: 'A1', refresh_token: 'R1', expires_in: 3599, scope }) === 'ok' && token() === 'A1' && staysSignedIn() && location.search === '', 'Lasting sign-in is stored and removed from the address');
 check(renewal.calls.length === 1 && renewal.calls[0].code === '4/x+y' && renewal.calls[0].redirect_uri === 'https://example.test/app/', 'The one-time code is exchanged once');
 const hourLater = () => { saved.set('pulse-stress.token', JSON.stringify({ value: 'A1', expires: Date.now() - 1 })); renewal.calls.length = 0; };
 hourLater();
@@ -159,6 +161,25 @@ renewal.reply = { error: 'invalid_grant' };
 check(await api.token() === null && !signedIn() && secret() === 'hush', 'Withdrawn access asks for a new sign-in and keeps the secret');
 check((await lasting({ error: 'invalid_client', error_description: 'bad' })).error.includes('client secret') && secret() === null, 'A wrong secret is explained and forgotten');
 check((await lasting({ access_token: 'A1', refresh_token: 'R1', scope: '' })).error && !staysSignedIn(), 'A lasting sign-in also needs all three permissions');
+// iOS may return to a window with its own storage. There the code is only shown.
+signOut();
+setSecret(ID, 'hush');
+signIn(ID, false);
+const { state } = Object.fromEntries(opened.searchParams);
+const app = new Map(saved);
+check(awaitingCode(), 'The app knows that a sign-in is under way');
+saved.clear(); renewal.calls.length = 0;
+arrive({ state, code: '4/x+y' });
+const handed = await finishSignIn();
+check(handed.handOver === `stress:${state}:4/x+y` && renewal.calls.length === 0 && saved.size === 0, 'Another window hands the code over and stores nothing');
+app.forEach((v, k) => saved.set(k, v));
+renewal.reply = { access_token: 'A1', refresh_token: 'R1', expires_in: 3599, scope };
+check((await pasteCode('hello')).error && (await pasteCode('stress:other:4/x+y')).error && renewal.calls.length === 0, 'Wrong or foreign codes are refused');
+check(await pasteCode(` ${handed.handOver}\n`) === 'ok' && staysSignedIn() && !awaitingCode(), 'Pasting the code finishes the sign-in');
+signOut(); setSecret(ID, 'hush');
+renewal.reply = { access_token: 'A1', expires_in: 3599, scope };
+await answer({ state: 'a', code: 'c' }, { state: 'a' }); // answer() clears the token first
+check(signedIn(), 'Without a lasting sign-in, the current hour is still used');
 await lasting({ access_token: 'A1', refresh_token: 'R1', expires_in: 3599, scope });
 signOut();
 check(![...saved.values()].join().match(/hush|R1|A1/), 'Deleting everything removes the sign-in');

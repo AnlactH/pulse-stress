@@ -107,7 +107,7 @@ const ID = '123-abc.apps.googleusercontent.com';
 check((await run({ app: true, form: ['nonsense', '', ''] })).opened === null, 'Incomplete setup does not open Google');
 let r = await run({ app: true, form: [` ${ID} `, 'hush', '30'] });
 const asked = Object.fromEntries(r.opened.searchParams);
-check(r.opened.host === 'accounts.google.com' && asked.response_type === 'code' && asked.response_mode === 'fragment' && asked.access_type === 'offline' && asked.client_id === ID && asked.scope.split(' ').every((s) => s.endsWith('.readonly')) && asked.scope.split(' ').length === 3, 'Google opens with a lasting, read-only request');
+check(r.opened.host === 'accounts.google.com' && asked.response_type === 'code' && asked.access_type === 'offline' && asked.client_id === ID && asked.scope.split(' ').every((s) => s.endsWith('.readonly')) && asked.scope.split(' ').length === 3, 'Google opens with a lasting, read-only request');
 check(!r.opened.href.includes('hush'), 'The secret is never part of an address');
 check((await run({ app: true, query: { code: google.code, state: 'widget-other' } })).alerts[0].title === 'Please sign in again' && calls.length === 0, 'Answer with a wrong state is refused');
 

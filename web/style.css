@@ -56,3 +56,6 @@ td:first-child, th:first-child { text-align: left; }
 .note { border-left: 4px solid var(--raised); padding-left: 12px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .stack { display: grid; gap: 8px; }
+.steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.steps i { height: 8px; border-radius: 4px; background: var(--line); }
+.steps i.done { background: var(--accent); }

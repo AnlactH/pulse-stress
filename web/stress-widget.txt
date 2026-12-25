@@ -604,9 +604,8 @@ async function setUp() {
   secret.set('secret', hidden);
   const state = `widget-${UUID.string()}`;
   secret.set('state', state);
-  // Google's answer comes back behind a # so that the web server never sees it.
   Safari.open(`https://accounts.google.com/o/oauth2/v2/auth?${query({
-    client_id: id, redirect_uri: PAGE, response_type: 'code', response_mode: 'fragment',
+    client_id: id, redirect_uri: PAGE, response_type: 'code',
     access_type: 'offline', prompt: 'consent', scope: SCOPES.join(' '), state,
   })}`);
 }
