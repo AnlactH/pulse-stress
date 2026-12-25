@@ -23,6 +23,8 @@ public struct SeededRNG: RandomNumberGenerator {
 public enum DemoData {
     public static func generate(daysBack: Int = 120, seed: UInt64 = 42) -> [String: DayRecord] {
         var rng = SeededRNG(seed: seed)
+        // Own generator, so the rest of the demo data stays as it was.
+        var stressRNG = SeededRNG(seed: seed &+ 1)
         var result: [String: DayRecord] = [:]
         let todayKey = DayKey.today()
         let calendar = Calendar.current
@@ -130,6 +132,7 @@ public enum DemoData {
                     rhr: rhr,
                     rng: &rng
                 )
+                addMovementAndStress(to: &record, dayStart: dayStart, workout: workout, rng: &stressRNG)
                 record.hrSyncedAt = Date()
             }
 
@@ -198,6 +201,54 @@ public enum DemoData {
             stages: stages,
             isMainSleep: true
         )
+    }
+
+    /// Adds step minutes (three walks plus the workout) and, on some days, a
+    /// stretch of raised heart rate without steps for the stress timeline.
+    private static func addMovementAndStress(
+        to record: inout DayRecord,
+        dayStart: Date,
+        workout: Workout?,
+        rng: inout SeededRNG
+    ) {
+        func date(hour: Double) -> Date { dayStart.addingTimeInterval(hour * 3600) }
+
+        var moving = [8.5, 12.5, 16.5].map { hour -> DateInterval in
+            let start = date(hour: hour + Double.random(in: 0...0.5, using: &rng))
+            return DateInterval(start: start, duration: Double.random(in: 10...20, using: &rng) * 60)
+        }
+        let walks = moving
+        if let workout {
+            moving.append(DateInterval(start: workout.start, end: workout.end))
+        }
+
+        var stressful: DateInterval?
+        if Double.random(in: 0...1, using: &rng) < 0.35 {
+            stressful = DateInterval(
+                start: date(hour: Double.random(in: 13.5...14.5, using: &rng)),
+                duration: Double.random(in: 45...90, using: &rng) * 60
+            )
+        }
+
+        for index in record.hrSamples.indices {
+            let time = record.hrSamples[index].t
+            if walks.contains(where: { $0.contains(time) }) {
+                record.hrSamples[index].bpm += 15
+            } else if let stressful, stressful.contains(time), workout.map({ time < $0.start || time > $0.end }) ?? true {
+                record.hrSamples[index].bpm += 20
+            }
+        }
+
+        // Spread the day's steps evenly over the moving minutes.
+        let now = Date()
+        let minutes = moving.flatMap { interval in
+            stride(from: 0, to: interval.duration, by: 60).map { interval.start.addingTimeInterval($0) }
+        }
+        let perMinute = (record.steps ?? 0) / max(1, minutes.count)
+        record.stepMinutes = minutes
+            .filter { $0 <= now }
+            .sorted()
+            .map { StepMinute(t: $0, count: perMinute) }
     }
 
     private static func makeHRSamples(

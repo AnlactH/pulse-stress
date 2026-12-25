@@ -164,12 +164,16 @@ final class AppModel {
 
     let store: MetricsStore
     let journal: JournalStore
+    private let checkInStore: StressCheckInStore
     let auth = GoogleAuth()
     private(set) var strainResults: [String: StrainResult] = [:]
     private(set) var sleepAnalyses: [String: SleepAnalysis] = [:]
     private(set) var recoveryResults: [String: RecoveryResult] = [:]
     private(set) var ageResults: [String: AgeResult] = [:]
     private(set) var journalInsights: [FactorInsight] = []
+    private(set) var stressResults: [String: StressDay] = [:]
+    /// Observable copy of the check-in store, for the same reason as `journalEntries`.
+    private(set) var stressCheckIns: [StressCheckIn] = []
     /// Observabler Spiegel der Journal-Einträge. JournalStore ist eine normale
     /// Klasse (nicht @Observable) — ohne diesen Spiegel würden Toggles in der
     /// UI nicht sichtbar, weil SwiftUI keine Änderung mitbekommt.
@@ -183,6 +187,7 @@ final class AppModel {
             .appendingPathComponent("Pulse", isDirectory: true)
         store = MetricsStore(directory: directory)
         journal = JournalStore(directory: directory)
+        checkInStore = StressCheckInStore(directory: directory)
 
         // Lokale Konstante, damit unten nicht self.language (Observable-Getter)
         // gelesen wird, bevor alle Stored Properties initialisiert sind.
@@ -270,6 +275,48 @@ final class AppModel {
 
     func ageResult(for key: String) -> AgeResult? {
         ageResults[key]
+    }
+
+    // MARK: - Stress
+
+    func stress(for key: String) -> StressDay? {
+        stressResults[key]
+    }
+
+    func checkIns(on key: String) -> [StressCheckIn] {
+        stressCheckIns.filter { DayKey.string(from: $0.time) == key }
+    }
+
+    var stressAgreement: StressAgreement? {
+        StressCheckInEngine.agreement(stressCheckIns)
+    }
+
+    func addStressCheckIn(level: Int) {
+        checkInStore.add(StressCheckIn(level: level))
+        checkInsChanged()
+    }
+
+    func removeStressCheckIn(id: UUID) {
+        checkInStore.remove(id: id)
+        checkInsChanged()
+    }
+
+    private func checkInsChanged() {
+        _ = checkInStore.attachScores(from: stressResults)
+        checkInStore.save()
+        stressCheckIns = checkInStore.checkIns
+    }
+
+    private func recomputeStress() {
+        stressResults = StressEngine.analyze(
+            days: store.days,
+            sleepPerformance: sleepAnalyses.compactMapValues { $0.hasData ? $0.performance : nil },
+            maxHR: strainConfig.maxHR
+        )
+        if checkInStore.attachScores(from: stressResults) {
+            checkInStore.save()
+        }
+        stressCheckIns = checkInStore.checkIns
     }
 
     // MARK: - Journal
@@ -418,6 +465,7 @@ final class AppModel {
         }
         recoveryResults = recoveries
         recomputeJournalInsights()
+        recomputeStress()
 
         // Biologisches „Pulse Alter" je Tag aus dem 30-Tage-Fenster.
         var ages: [String: AgeResult] = [:]
@@ -508,6 +556,7 @@ final class AppModel {
             }
             if demoMode {
                 store.wipe()
+                checkInStore.wipe()
                 demoMode = false
             }
             onboarded = true
@@ -609,6 +658,7 @@ final class AppModel {
     func resetAll() {
         store.wipe()
         journal.wipe()
+        checkInStore.wipe()
         syncLog = []
         lastSyncAt = nil
         connectedAt = nil

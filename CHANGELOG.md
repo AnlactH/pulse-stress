@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- **Stress score** (0–100, 50 = your normal) from the night and from heart rate at rest
+  during the day, with a 15-minute timeline, 1–5 check-ins and a 30-day trend.
 - **Ready-made `Pulse.ipa`** on every GitHub release, built by GitHub Actions, for
   installing with SideStore, AltStore or iloader without a Mac. Guide in
   [`SIDELOADING.md`](SIDELOADING.md) ([#1](https://github.com/Luraxx/pulse/issues/1)).
@@ -21,6 +23,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- HRV is read from the field names Google documents. Before, HRV could stay empty.
 - The home-screen widget keeps working after sideloading: the App Group is taken from
   what the signing tool registered instead of a fixed name.
 - The app version follows the release tag instead of a fixed 1.0.

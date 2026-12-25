@@ -41,6 +41,9 @@ against your own baseline. No server, no subscription, no tracking.
 - **Pulse Age** — a biological age estimate from VO₂max, HRV, resting HR, sleep and
   activity, mapped against sex- and age-specific reference norms (calibrates over ~30
   days).
+- **Stress (0–100, 50 = your normal)** — overnight load from HRV, resting HR and sleep,
+  plus a daytime timeline of heart rate that is raised while you are not moving. Quick
+  check-ins show whether the score matches how you feel.
 - **Trends** — recovery vs. strain, sleep, HRV and resting HR over 7 / 30 / 90 days.
 - **Share as image** — a workout or the day as a 1080×1920 story card or a transparent
   sticker, rendered on the phone and handed to the system share sheet (Instagram,
@@ -121,7 +124,6 @@ cd SelfTest && swift run pulse-selftest
 
 ## Roadmap
 
-- Live "stress monitor" from intraday HRV/HR deviation
 - Apple Watch complication
 - Webhook subscriptions instead of polling
 - Export (CSV / Health Connect)

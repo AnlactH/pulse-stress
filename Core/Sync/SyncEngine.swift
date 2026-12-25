@@ -45,6 +45,23 @@ public struct SyncOutcome: Sendable {
 public final class SyncEngine: @unchecked Sendable {
     private let client: HealthAPIClient
 
+    /// Value fields for HRV. The first entry of each list is the documented
+    /// name (https://developers.google.com/health/data-types/vitals), the rest
+    /// are kept as fallbacks.
+    public static let hrvSampleKeys = [
+        "rootMeanSquareOfSuccessiveDifferencesMilliseconds",
+        "rmssd", "rmssdMilliseconds", "milliseconds", "dailyRmssd", "value",
+    ]
+    public static let hrvDailyKeys = [
+        "averageHeartRateVariabilityMilliseconds",
+        "deepSleepRootMeanSquareOfSuccessiveDifferencesMilliseconds",
+        "rmssdMilliseconds", "rmssd", "milliseconds", "value",
+    ]
+
+    /// Minute-level steps are only useful next to intraday heart rate, which
+    /// MetricsStore keeps for 28 days.
+    static let stepMinuteDays = 28
+
     public init(client: HealthAPIClient) {
         self.client = client
     }
@@ -145,7 +162,7 @@ public final class SyncEngine: @unchecked Sendable {
             let result = try await client.fetchSamplesDetailed(
                 type: "heart-rate-variability",
                 payloadKey: "heartRateVariability",
-                valueKeys: ["rmssd", "rmssdMilliseconds", "milliseconds", "dailyRmssd", "value"],
+                valueKeys: Self.hrvSampleKeys,
                 start: windowStart.addingTimeInterval(-12 * 3600),
                 end: windowEnd
             )
@@ -164,7 +181,7 @@ public final class SyncEngine: @unchecked Sendable {
                     let daily = try await client.fetchDailyValues(
                         type: "daily-heart-rate-variability",
                         payloadKey: "dailyHeartRateVariability",
-                        valueKeys: ["rmssdMilliseconds", "rmssd", "milliseconds", "value"],
+                        valueKeys: Self.hrvDailyKeys,
                         start: windowStart,
                         end: windowEnd
                     )
@@ -294,12 +311,18 @@ public final class SyncEngine: @unchecked Sendable {
                 end: windowEnd,
                 filterField: "interval.start_time"
             )
-            var byDay: [String: Double] = [:]
+            var byDay: [String: [SamplePoint]] = [:]
             for sample in samples {
-                byDay[DayKey.string(from: sample.time), default: 0] += sample.value
+                byDay[DayKey.string(from: sample.time), default: []].append(sample)
             }
-            for (key, total) in byDay {
-                update(key) { $0.steps = Int(total) }
+            let minuteCutoff = DayKey.addDays(todayKey, -Self.stepMinuteDays)
+            for (key, daySamples) in byDay {
+                update(key) {
+                    $0.steps = Int(daySamples.reduce(0) { $0 + $1.value })
+                    if key >= minuteCutoff {
+                        $0.stepMinutes = Self.groupStepsByMinute(daySamples)
+                    }
+                }
             }
             note("Schritte", "\(byDay.count) Tage")
         } catch {
@@ -486,6 +509,18 @@ public final class SyncEngine: @unchecked Sendable {
             }
         }
         return result
+    }
+
+    /// Sums step samples per minute. Minutes without steps are dropped, so an
+    /// empty result still means "steps were reported, but all were zero".
+    public static func groupStepsByMinute(_ samples: [SamplePoint]) -> [StepMinute] {
+        var buckets: [Int: Double] = [:]
+        for sample in samples where sample.value > 0 {
+            buckets[Int(sample.time.timeIntervalSince1970 / 60), default: 0] += sample.value
+        }
+        return buckets
+            .map { StepMinute(t: Date(timeIntervalSince1970: Double($0.key) * 60), count: Int($0.value)) }
+            .sorted { $0.t < $1.t }
     }
 
     /// Reduziert Roh-Samples (bis zu 5-Sekunden-Auflösung) auf Minuten-Mittelwerte.

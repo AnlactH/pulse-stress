@@ -7,6 +7,7 @@ import SwiftUI
 enum DashboardModule: String, CaseIterable, Codable, Identifiable {
     case overview
     case recovery
+    case stress
     case age
     case sleep
     case strain
@@ -22,6 +23,7 @@ enum DashboardModule: String, CaseIterable, Codable, Identifiable {
         case (.overview, .de): return "Tages-Übersicht"
         case (.overview, .en): return "Daily overview"
         case (.recovery, _): return "Recovery"
+        case (.stress, _): return "Stress"
         case (.age, .de): return "Pulse Alter"
         case (.age, .en): return "Pulse Age"
         case (.sleep, .de): return "Schlaf"
@@ -42,6 +44,7 @@ enum DashboardModule: String, CaseIterable, Codable, Identifiable {
         switch self {
         case .overview: return "circle.circle"
         case .recovery: return "arrow.clockwise.heart"
+        case .stress: return "bolt.heart"
         case .age: return "person.text.rectangle"
         case .sleep: return "bed.double"
         case .strain: return "flame"

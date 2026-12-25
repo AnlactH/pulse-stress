@@ -103,6 +103,7 @@ struct DashboardView: View {
         switch module {
         case .overview: TodayOverviewCard()
         case .recovery: recoveryCard
+        case .stress: StressCard()
         case .age: ageCard
         case .sleep: sleepCard
         case .strain: strainCard

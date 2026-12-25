@@ -200,6 +200,28 @@ Sources: [Mandsager 2018](https://jamanetwork.com/journals/jamanetworkopen/fulla
 [Uth 2004](https://pubmed.ncbi.nlm.nih.gov/14624296/) ·
 [Zhang 2016](https://www.cmaj.ca/content/188/3/E53)
 
+### Stress (0–100)
+
+50 is your own normal, 65 and up is raised, 85 and up is high. Implementation:
+[StressEngine.swift](Core/Metrics/StressEngine.swift). The total is the mean of two parts:
+
+- **Night:** HRV (40 %), resting HR (25 %), sleep performance (20 %), respiration (10 %)
+  and skin temperature (5 %), each as a z-score against up to 30 earlier nights. Missing
+  signals are re-weighted, but HRV or resting HR has to be there.
+- **Daytime:** median heart rate per 15 minutes, compared with what is usual for you at
+  that time of day over your last 14 usable days. An unfinished day is compared with the
+  same hours of earlier days.
+  Only minutes awake and at rest count. Left out are minutes with 10 or more steps and the
+  5 minutes after, workouts and the hour after, the first 30 minutes after waking, and
+  heart rate above 50 % of heart-rate reserve. An episode is at least 45 minutes at a high
+  level.
+
+Both parts need 5 earlier days. Google computes HRV for the Fitbit Air
+[during sleep only](https://developers.google.com/health/data-types/vitals), so daytime
+stress has to rely on heart rate. The weights and thresholds are design choices, not
+clinically validated. The score measures arousal: caffeine, illness, heat, alcohol and
+excitement raise it too. Stress that lasts for weeks slowly becomes part of the baseline.
+
 ### Journal correlations
 
 Behaviour factors (alcohol, late caffeine, stress, and so on) are compared against the
@@ -223,7 +245,7 @@ proof.
 | Temperature | `daily-sleep-temperature-derivations` | `dailySleepTemperatureDerivations` | nightly skin temperature (`nightlyTemperatureCelsius`) |
 | Resting HR | `daily-resting-heart-rate` | `dailyRestingHeartRate` | daily value; fallback: 5th percentile of night HR |
 | VO₂max | `daily-vo2-max` | `dailyVo2Max` | cardio fitness (ml/kg/min); fallback: HR-ratio estimate |
-| Steps | `steps` | `steps` | interval samples summed per day |
+| Steps | `steps` | `steps` | interval samples summed per day; per minute for the last 28 days (stress) |
 | Workouts | `exercise` | `exercise` | filtered via `interval.civil_start_time` (civil time, no Z) |
 
 Per type the client tries `…:reconcile` → `list` (range filter) → `list` (start filter

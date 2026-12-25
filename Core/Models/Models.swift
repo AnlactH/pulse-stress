@@ -104,6 +104,20 @@ public struct HRSample: Codable, Hashable, Sendable {
     }
 }
 
+// MARK: - Step minutes
+
+/// Steps taken within one minute. Used to tell movement from rest when the
+/// StressEngine looks at daytime heart rate.
+public struct StepMinute: Codable, Hashable, Sendable {
+    public var t: Date
+    public var count: Int
+
+    public init(t: Date, count: Int) {
+        self.t = t
+        self.count = count
+    }
+}
+
 // MARK: - Workouts
 
 public struct Workout: Codable, Hashable, Sendable {
@@ -209,6 +223,9 @@ public struct DayRecord: Codable, Sendable {
     public var workouts: [Workout]
     /// Intraday-Herzfrequenz, auf 1-Minuten-Auflösung reduziert.
     public var hrSamples: [HRSample]
+    /// Steps per minute, minutes without steps are left out. Optional on
+    /// purpose: files written before this field existed must still decode.
+    public var stepMinutes: [StepMinute]?
 
     public var syncedAt: Date?
     /// Zeitpunkt des letzten Intraday-HF-Loads. Liegt er NACH dem Tagesende,

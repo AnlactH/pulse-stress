@@ -664,6 +664,163 @@ let rampSamples = [60.0, 105, 150, 175].enumerated().map {
 }
 check(SyncEngine.removeSpikes(rampSamples).map(\.bpm) == rampSamples.map(\.bpm), "Monotoner Anstieg bleibt unangetastet")
 
+// MARK: HRV fields and step minutes
+
+section("HRV fields & step minutes")
+let hrvPoint = jsonDict(#"""
+{
+  "heartRateVariability": {
+    "sampleTime": { "physicalTime": "2026-05-12T03:05:00Z" },
+    "rootMeanSquareOfSuccessiveDifferencesMilliseconds": 44.2,
+    "metadata": { "highFrequencyPower": 538.6, "lowFrequencyPower": 371.4 }
+  }
+}
+"""#)
+check(JSONExtract.firstDouble(in: hrvPoint, keys: SyncEngine.hrvSampleKeys) == 44.2, "HRV sample: documented RMSSD field is read")
+let hrvDailyPoint = jsonDict(#"""
+{
+  "dailyHeartRateVariability": {
+    "date": { "year": 2026, "month": 5, "day": 12 },
+    "averageHeartRateVariabilityMilliseconds": 47.5,
+    "nonRemHeartRateBeatsPerMinute": "54",
+    "entropy": 2.9
+  }
+}
+"""#)
+check(JSONExtract.firstDouble(in: hrvDailyPoint, keys: SyncEngine.hrvDailyKeys) == 47.5, "Daily HRV: documented average field is read")
+
+let stepBase = DayKey.date(from: "2026-07-17")!
+let stepMinutes = SyncEngine.groupStepsByMinute([
+    SamplePoint(time: stepBase, value: 20),
+    SamplePoint(time: stepBase.addingTimeInterval(30), value: 15),
+    SamplePoint(time: stepBase.addingTimeInterval(60), value: 0),
+    SamplePoint(time: stepBase.addingTimeInterval(120), value: 8),
+])
+check(stepMinutes.map { $0.count } == [35, 8], "Steps are summed per minute, empty minutes dropped")
+
+let oldRecordJSON = Data(#"{"date":"2026-07-17","sleepSessions":[],"workouts":[],"hrSamples":[]}"#.utf8)
+check((try? JSONDecoder().decode(DayRecord.self, from: oldRecordJSON)) != nil, "Records saved before step minutes existed still load")
+
+// MARK: Stress engine
+
+section("Stress engine")
+/// Sleep until 07:00 and from 23:00, a walk 12:00-12:20 and a calm heart rate
+/// of 70/72/74 that changes by the hour.
+func stressRecord(_ key: String, hrv: Double, rhr: Double, extraBpm: (Double) -> Double = { _ in 0 }) -> DayRecord {
+    var r = DayRecord(date: key)
+    let dayStart = DayKey.date(from: key)!
+    r.hrvRmssd = hrv
+    r.restingHR = rhr
+    r.sleepSessions = [SleepSession(
+        id: "stress-\(key)",
+        start: dayStart.addingTimeInterval(-3600),
+        end: dayStart.addingTimeInterval(7 * 3600),
+        minutesAsleep: 460,
+        minutesAwake: 20
+    )]
+    r.hrSamples = (0..<1440).map { minute in
+        let hour = Double(minute) / 60
+        var bpm = 70 + Double(minute / 60 % 3) * 2
+        if hour < 7 || hour >= 23 { bpm = 55 }
+        if hour >= 12, hour < 12 + 20.0 / 60 { bpm = 100 }
+        return HRSample(t: dayStart.addingTimeInterval(Double(minute) * 60), bpm: bpm + extraBpm(hour))
+    }
+    r.stepMinutes = (720..<740).map { StepMinute(t: dayStart.addingTimeInterval(Double($0) * 60), count: 90) }
+    return r
+}
+func stressHistory(_ count: Int) -> [String: DayRecord] {
+    var days: [String: DayRecord] = [:]
+    for i in 0..<count {
+        let key = DayKey.addDays("2026-06-01", i)
+        days[key] = stressRecord(key, hrv: [58, 60, 62][i % 3], rhr: [54, 55, 56][i % 3])
+    }
+    return days
+}
+let stressKey = "2026-06-11"
+func stressResult(_ record: DayRecord, history: Int = 10) -> StressDay? {
+    var days = stressHistory(history)
+    days[record.date] = record
+    return StressEngine.analyze(days: days, sleepPerformance: [:], maxHR: 187)[record.date]
+}
+
+let calmDay = stressResult(stressRecord(stressKey, hrv: 60, rhr: 55))
+check(abs((calmDay?.night.score ?? 0) - 50) < 3, "Usual night scores about 50")
+check(abs((calmDay?.daytime.score ?? 0) - 50) < 3, "Usual day scores about 50")
+check(calmDay?.daytime.typicalBpm == 72, "Typical heart rate at rest = 72")
+check(calmDay?.daytime.windows.allSatisfy { $0.bpm <= 74 } == true, "Walking and sleep are left out of the windows")
+check(calmDay?.daytime.episodes.isEmpty == true, "Calm day has no stress episode")
+
+let tenseDay = stressResult(stressRecord(stressKey, hrv: 40, rhr: 62) { $0 >= 14 && $0 < 15.5 ? 20 : 0 })
+check((tenseDay?.night.score ?? 0) > 90, "Low HRV and high resting HR give a high night score")
+check(tenseDay?.daytime.episodes.count == 1, "Raised heart rate at rest gives one episode")
+check(tenseDay?.daytime.episodes.first?.minutes == 90, "Episode lasts 90 minutes")
+check((tenseDay?.daytime.score ?? 0) > 65, "One long episode raises the day score")
+let blipDay = stressResult(stressRecord(stressKey, hrv: 60, rhr: 55) { $0 >= 14 && $0 < 14.5 ? 20 : 0 })
+check(blipDay?.daytime.episodes.isEmpty == true, "30 minutes of raised heart rate are not an episode")
+check((stressResult(stressRecord(stressKey, hrv: 75, rhr: 50))?.night.score ?? 100) < 10, "High HRV and low resting HR give a low night score")
+
+let raisedDay = stressResult(stressRecord(stressKey, hrv: 60, rhr: 55) { $0 >= 7 ? 8 : 0 })
+check((raisedDay?.daytime.score ?? 0) > 90, "Heart rate raised all day gives a high day score")
+
+// A daily rhythm of up to 14 bpm is normal, and so is a day that ends at noon.
+let rhythm: (Double) -> Double = { $0 >= 7 ? $0 * 0.6 : 0 }
+var rhythmDays: [String: DayRecord] = [:]
+for i in 0...10 {
+    let key = DayKey.addDays("2026-06-01", i)
+    rhythmDays[key] = stressRecord(key, hrv: 60, rhr: 55, extraBpm: rhythm)
+}
+rhythmDays[stressKey]?.hrSamples.removeAll { $0.t >= DayKey.date(from: stressKey)!.addingTimeInterval(12 * 3600) }
+let noonResult = StressEngine.analyze(days: rhythmDays, sleepPerformance: [:], maxHR: 187)[stressKey]
+check(abs((noonResult?.daytime.score ?? 0) - 50) < 3, "Unfinished day with a normal rhythm scores about 50 at noon")
+
+var workoutDay = stressRecord(stressKey, hrv: 60, rhr: 55) { $0 >= 14 && $0 < 15.5 ? 20 : 0 }
+workoutDay.workouts = [Workout(
+    id: "w", name: "Yoga",
+    start: DayKey.date(from: stressKey)!.addingTimeInterval(14 * 3600),
+    end: DayKey.date(from: stressKey)!.addingTimeInterval(14.75 * 3600)
+)]
+check(stressResult(workoutDay)?.daytime.episodes.isEmpty == true, "Workout and the hour after it are not stress")
+
+var noSteps = stressRecord(stressKey, hrv: 60, rhr: 55)
+noSteps.stepMinutes = nil
+check(stressResult(noSteps)?.daytime.status == .noMovementData, "No step data: no daytime score")
+check(stressResult(noSteps)?.score == stressResult(noSteps)?.night.score, "Total falls back to the night score")
+let earlyStress = stressResult(stressRecord(stressKey, hrv: 60, rhr: 55), history: 4)
+check(earlyStress?.daytime.status == .calibrating(days: 4), "Four earlier days: still calibrating")
+check(earlyStress != nil && earlyStress?.score == nil, "No score while calibrating")
+
+let demoStress = StressEngine.analyze(
+    days: demoDays,
+    sleepPerformance: sleepAnalyses.mapValues { $0.performance },
+    maxHR: strainConfig.maxHR
+)
+let demoDaytime = sortedKeys.suffix(15).dropLast().compactMap { demoStress[$0]?.daytime.score }
+check(demoDaytime.count == 14, "Demo: daytime score for the last 14 full days")
+check(sortedKeys.suffix(28).contains { !(demoStress[$0]?.daytime.episodes.isEmpty ?? true) }, "Demo: at least one stress episode")
+
+// MARK: Stress check-ins
+
+section("Stress check-ins")
+let tmpStress = FileManager.default.temporaryDirectory.appendingPathComponent("pulse-stress-\(UUID().uuidString)")
+let checkInStore = StressCheckInStore(directory: tmpStress)
+let afternoon = DayKey.date(from: stressKey)!.addingTimeInterval(15 * 3600)
+checkInStore.add(StressCheckIn(time: afternoon, level: 9))
+check(checkInStore.checkIns.first?.level == 5, "Level is limited to 1-5")
+let tenseDays = tenseDay.map { [stressKey: $0] } ?? [:]
+check(checkInStore.attachScores(from: tenseDays), "Measured score is attached to the check-in")
+check((checkInStore.checkIns.first?.measuredScore ?? 0) > 90, "Check-in during the episode has a high measured score")
+check(!checkInStore.attachScores(from: tenseDays), "Attaching the same score again changes nothing")
+check(!checkInStore.attachScores(from: [:]) && checkInStore.checkIns.first?.measuredScore != nil, "Score is kept once heart rate is deleted")
+check(checkInStore.save(), "Check-ins are saved")
+check(StressCheckInStore(directory: tmpStress).checkIns.count == 1, "Check-ins survive a reload")
+try? FileManager.default.removeItem(at: tmpStress)
+
+let feltStressed = [80.0, 85, 90, 82, 88].map { StressCheckIn(level: 5, measuredScore: $0) }
+let feltCalm = [45.0, 50, 40, 48, 52].map { StressCheckIn(level: 1, measuredScore: $0) }
+check(StressCheckInEngine.agreement(feltStressed + feltCalm)?.matches == true, "Clear difference: score matches the feeling")
+check(StressCheckInEngine.agreement(feltStressed + feltStressed.map { StressCheckIn(level: 1, measuredScore: $0.measuredScore) })?.matches == false, "No difference: no match")
+check(StressCheckInEngine.agreement(feltStressed) == nil, "One group only: no statement")
+
 // MARK: Store-Roundtrip
 
 section("MetricsStore")
