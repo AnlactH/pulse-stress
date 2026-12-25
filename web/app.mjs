@@ -1,5 +1,6 @@
 import { WINDOW, addDays, agreement, analyze, dayKey, dayStart, levelOf, measuredAt } from './engine.mjs';
-import { finishSignIn, forgetToken, redirectURI, signIn, sync, token } from './health.mjs';
+import { api, finishSignIn, forgetToken, redirectURI, secret, setSecret, signIn, signOut, signedIn, staysSignedIn } from './health.mjs';
+import { sync } from './sync.mjs';
 import { demoData } from './demo.mjs';
 
 const STORE = 'pulse-stress.data';
@@ -143,7 +144,16 @@ const settings = () => `<details id="settings"><summary>Settings</summary>
   <label>Your age (used to tell exercise from stress)<input id="age" type="number" inputmode="numeric" min="10" max="110" value="${esc(data.age)}"></label>
   <label>Google client ID<input id="client" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(data.clientId)}"></label>
   <div class="row"><button data-do="settings">Save</button><button data-do="wipe">Delete everything on this phone</button></div>
+  ${staysSignedIn() ? '<div class="row"><button data-do="copySecret">Copy client secret for the widget</button></div>' : ''}
+  <p><a href="widget.html">Add a Home Screen widget</a></p>
   <p class="soft">Your readings go straight from Google to this phone and stay here. The score shows how worked up your body is, not why: coffee, illness, heat and excitement raise it too. It is not medical advice.</p></details>`;
+
+const secretField = `<label>Client secret<input id="secret" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
+const secretHelp = `Find it in your <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Google project</a>: open Stress tracker, tap Add secret and copy the new one. Treat it like a password. It is stored only on this phone and sent only to Google.`;
+
+const stay = () => (staysSignedIn() ? '' : `<section><h2>Stay signed in</h2>
+  <p>Google asks you to sign in again every hour. Add your client secret once and this page renews the sign-in by itself.</p>
+  ${secretField}<button class="main" data-do="stay">Stay signed in</button><p class="soft">${secretHelp}</p></section>`);
 
 const welcome = () => `<header><h1>Stress</h1></header>
   ${note ? `<section><p class="note">${esc(note)}</p></section>` : ''}
@@ -152,8 +162,10 @@ const welcome = () => `<header><h1>Stress</h1></header>
   <button data-do="demo">Look around with sample data</button></section>
   <section><h2>Connect your Fitbit</h2>
   <label>Google client ID<input id="client" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="…apps.googleusercontent.com" value="${esc(data.clientId)}"></label>
+  ${secretField}
   <button class="main" data-do="connect">Connect Google Health</button>
-  <p class="soft">You make this ID once, in your own Google account. Address to enter there: <br><b>${esc(redirectURI())}</b></p></section>`;
+  <p class="soft">The secret keeps you signed in. Without it, Google asks again every hour. ${secretHelp}</p>
+  <p class="soft">You make the ID once, in your own Google account. Address to enter there: <br><b>${esc(redirectURI())}</b></p></section>`;
 
 function render() {
   if (!demo && !data.syncedAt && !busy) { app.innerHTML = welcome(); return; }
@@ -165,7 +177,7 @@ function render() {
     ${note ? `<section><p class="note">${esc(note)}</p></section>` : ''}
     <section>${scoreBlock(day)}</section>
     ${picked === dayKey(Date.now()) ? feelings() : ''}
-    ${timeline(picked, day)}${lastNight(day)}${trend()}${demo ? '' : settings()}`;
+    ${timeline(picked, day)}${lastNight(day)}${trend()}${demo ? '' : stay() + settings()}`;
 }
 
 // MARK: Actions
@@ -179,11 +191,12 @@ async function runSync() {
       busy = text;
       const line = document.getElementById('progress');
       if (line) line.textContent = text;
-    });
+    }, api);
     data.syncedAt = Date.now();
     if (problems.length) note = `Google didn’t deliver ${problems.join(', ')}. Everything else is up to date.`;
   } catch (e) {
-    if (e.status === 401) { forgetToken(); note = 'Your Google sign-in ended. Tap Sync to continue.'; }
+    if (e.code) note = `Google didn’t renew your sign-in (${e.message}).${staysSignedIn() ? ' Tap Sync to try again.' : ' Please add your client secret again.'}`;
+    else if (e.status === 401) { forgetToken(); note = 'Your Google sign-in ended. Tap Sync to continue.'; }
     else if (e.status === 403) note = `Google refused access. Check that the Google Health API is switched on in your Google project. (${e.message})`;
     else note = 'No connection to Google. Check your internet and tap Sync again.';
   }
@@ -193,8 +206,9 @@ async function runSync() {
   render();
 }
 
-const startSync = () => (token() ? runSync() : signIn(data.clientId, Boolean(data.syncedAt)));
+const startSync = () => (signedIn() ? runSync() : signIn(data.clientId, Boolean(data.syncedAt)));
 const readClient = () => document.getElementById('client').value.trim();
+const readSecret = () => document.getElementById('secret').value.trim();
 const validClient = (id) => /^[\w-]+\.apps\.googleusercontent\.com$/.test(id);
 
 const actions = {
@@ -205,10 +219,22 @@ const actions = {
     if (!validClient(readClient())) { note = 'That doesn’t look like a Google client ID. It ends in .apps.googleusercontent.com'; render(); return; }
     data.clientId = readClient();
     save();
+    if (readSecret()) setSecret(data.clientId, readSecret());
     startSync();
+  },
+  stay() {
+    if (!readSecret()) { note = 'Please paste your client secret first.'; render(); scrollTo({ top: 0 }); return; }
+    setSecret(data.clientId, readSecret());
+    startSync();
+  },
+  async copySecret() {
+    try { await navigator.clipboard.writeText(secret()); note = 'Client secret copied. Paste it only into Scriptable.'; } catch { note = 'Copying was blocked. Please try again.'; }
+    render();
+    scrollTo({ top: 0 });
   },
   settings() {
     if (!validClient(readClient())) { note = 'That doesn’t look like a Google client ID, so nothing was saved.'; render(); return; }
+    if (readClient() !== data.clientId) signOut(); // the old sign-in belongs to the old ID
     data.age = document.getElementById('age').value;
     data.clientId = readClient();
     note = 'Saved.';
@@ -217,7 +243,7 @@ const actions = {
   },
   wipe() {
     if (!confirm('Delete all scores and check-ins on this phone? Your data at Google is not touched.')) return;
-    forgetToken();
+    signOut();
     localStorage.removeItem(STORE);
     data = load();
     note = null;
@@ -259,8 +285,22 @@ app.addEventListener('keydown', (event) => {
   if ((event.key === 'Enter' || event.key === ' ') && event.target.dataset?.day) { event.preventDefault(); pickDay(event.target); }
 });
 
-const answer = finishSignIn();
+// The Scriptable widget's sign-in also comes back to this page. It is only
+// passed on: the code is useless without the secret stored in Scriptable.
+function widgetAnswer() {
+  const answer = new URLSearchParams(location.hash.slice(1));
+  if (!answer.get('state')?.startsWith('widget-')) return false;
+  history.replaceState(null, '', location.pathname);
+  const pass = ['code', 'state', 'error'].filter((k) => answer.has(k)).map((k) => `${k}=${encodeURIComponent(answer.get(k))}`).join('&');
+  app.innerHTML = `<header><h1>One last step</h1></header><section><p>Google is done. Go back to Scriptable to finish your widget.</p>
+    <a class="button main" href="scriptable:///run/Stress%20Widget?${esc(pass)}">Open Scriptable</a></section>`;
+  return true;
+}
+
+const forWidget = widgetAnswer();
+const answer = forWidget ? null : await finishSignIn();
 compute();
-if (answer === 'retry') signIn(data.clientId, false);
+if (forWidget) { /* already drawn */ }
+else if (answer === 'retry') signIn(data.clientId, false);
 else if (answer === 'ok') runSync();
 else { note = answer?.error ?? null; render(); }

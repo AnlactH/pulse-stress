@@ -1,6 +1,7 @@
 // Same scenarios as the "Stress engine" section of the Swift self-tests, plus
 // a sync against a fake Google Health API. Run: node SelfTest/web/test.mjs
 import { addDays, agreement, analyze, dayKey, dayStart, heartMinutes, measuredAt, restWindows } from '../../web/engine.mjs';
+import { fakeHealth } from './fake-health.mjs';
 
 let failures = 0;
 const check = (ok, name) => { console.log(`${ok ? '✓' : '✗'} ${name}`); if (!ok) failures++; };
@@ -66,40 +67,27 @@ globalThis.location = { origin: 'https://example.test', pathname: '/app/', hash:
 globalThis.history = { replaceState: () => { location.hash = ''; } };
 const realTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (f) => realTimeout(f, 0); // skips the request spacing
-const { sync, signIn, finishSignIn, token } = await import('../../web/health.mjs');
+const { api, signIn, finishSignIn, token, setSecret, secret, signedIn, staysSignedIn, signOut } = await import('../../web/health.mjs');
+const { sync } = await import('../../web/sync.mjs');
 
 const today = dayKey(Date.now());
-const dateOf = (key) => { const [year, month, day] = key.split('-').map(Number); return { year, month, day }; };
-const isoOf = (t) => new Date(t).toISOString();
 const calls = [];
 let tempStatus = 200;
+const renewal = { calls: [], reply: null };
 globalThis.fetch = async (url, init) => {
   const u = new URL(url);
-  const type = u.pathname.split('/')[5];
-  const filter = u.searchParams.get('filter');
-  calls.push({ type, filter, host: u.host, auth: init.headers.Authorization, page: u.searchParams.get('pageToken') });
-  const reply = (dataPoints, nextPageToken = '') => ({ ok: true, status: 200, json: async () => ({ dataPoints, nextPageToken }) });
-  const [from, to] = [...filter.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-  const keys = Array.from({ length: 35 }, (_, i) => addDays(today, -i));
-  const daily = (name, field, value) => reply(keys.map((k, i) => ({ [name]: { date: dateOf(k), [field]: value(i) } })));
-  if (type === 'sleep') return reply(keys.map((k) => ({ sleep: { interval: { startTime: isoOf(dayStart(k) - H), endTime: isoOf(dayStart(k) + 7 * H) }, summary: { minutesAsleep: '450' }, metadata: { mainSleep: true } } })));
-  if (type === 'heart-rate-variability') return reply(keys.map((k, i) => ({ heartRateVariability: { sampleTime: { physicalTime: isoOf(dayStart(k) + 3 * H) }, rootMeanSquareOfSuccessiveDifferencesMilliseconds: i ? 58 + (i % 3) * 2 : 40 } })));
-  if (type === 'daily-resting-heart-rate') return daily('dailyRestingHeartRate', 'beatsPerMinute', (i) => String(i ? 54 + (i % 3) : 62));
-  if (type === 'daily-respiratory-rate') return daily('dailyRespiratoryRate', 'breathsPerMinute', () => 14.5);
-  if (type === 'daily-sleep-temperature-derivations') return tempStatus === 200 ? daily('dailySleepTemperatureDerivations', 'nightlyTemperatureCelsius', () => 34.1) : { ok: false, status: tempStatus, headers: new Headers(), json: async () => ({ error: { message: 'no' } }) };
-  if (type === 'exercise') return reply([]);
-  const start = Date.parse(from);
-  const minutes = Math.floor((Date.parse(to) - start) / M);
-  if (type === 'heart-rate') {
-    const all = Array.from({ length: minutes }, (_, m) => ({ heartRate: { sampleTime: { physicalTime: isoOf(start + m * M) }, beatsPerMinute: String(70 + (Math.floor(m / 60) % 3) * 2) } }));
-    // Two pages, as with a real day.
-    return u.searchParams.get('pageToken') ? reply(all.slice(700)) : reply(all.slice(0, 700), all.length > 700 ? 'p2' : '');
+  if (u.href === 'https://oauth2.googleapis.com/token') {
+    renewal.calls.push(Object.fromEntries(init.body));
+    if (!renewal.reply) throw new TypeError('Load failed');
+    return { ok: !renewal.reply.error, status: renewal.reply.error ? 400 : 200, json: async () => renewal.reply };
   }
-  return reply(Array.from({ length: minutes }, (_, m) => ({ steps: { interval: { startTime: isoOf(start + m * M) }, ...(m === 720 ? { count: '80' } : {}) } })));
+  calls.push({ type: u.pathname.split('/')[5], filter: u.searchParams.get('filter'), host: u.host, auth: init.headers.Authorization, page: u.searchParams.get('pageToken') });
+  const { status, body } = fakeHealth(url, tempStatus);
+  return { ok: status === 200, status, headers: new Headers(), json: async () => body };
 };
 
 const days = {};
-check((await sync(days, 187, () => {})).length === 0, 'Sync loads every signal');
+check((await sync(days, 187, () => {}, api)).length === 0, 'Sync loads every signal');
 check(calls.every((c) => c.host === 'health.googleapis.com' && c.auth === 'Bearer fake'), 'Only Google is contacted');
 check(calls.every((c) => c.filter.includes(' >= ') && c.filter.includes(' < ') && !c.filter.includes('<=')), 'Only the documented filter operators are used');
 check(calls.some((c) => c.type === 'heart-rate' && c.page === 'p2'), 'Further pages are loaded');
@@ -109,20 +97,34 @@ check(yesterday.daytime.status === 'ready' && near(yesterday.daytime.score, 50, 
 check(!JSON.stringify(days).includes('beatsPerMinute') && JSON.stringify(days).length < 400_000, `Stored data stays small (${Math.round(JSON.stringify(days).length / 1024)} KB)`);
 calls.length = 0;
 tempStatus = 400;
-const problems = await sync(days, 187, () => {});
+const problems = await sync(days, 187, () => {}, api);
 check(new Set(calls.filter((c) => c.type === 'heart-rate').map((c) => c.filter)).size === 2, 'Next sync reloads only today and yesterday');
 check(problems.join() === 'skin temperature', 'One failing signal does not stop the rest');
 tempStatus = 403;
-check(await sync(days, 187, () => {}).then(() => false, (e) => e.status === 403), 'Missing permission is reported');
+check(await sync(days, 187, () => {}, api).then(() => false, (e) => e.status === 403), 'Missing permission is reported');
+
+// With a cache only new minutes are loaded, and the result is the same.
+tempStatus = 200;
+const cached = {};
+const cache = {};
+await sync(cached, 187, () => {}, api, { cache });
+const whole = JSON.stringify(cached[today].rest);
+check(Object.keys(cache).length === 2, 'Cache keeps today and yesterday');
+for (const k of ['heart', 'steps']) cache[today][k] = cache[today][k].slice(0, -90);
+calls.length = 0;
+await sync(cached, 187, () => {}, api, { cache, nightDays: 2, heartDays: 1 });
+const reload = calls.find((c) => c.type === 'heart-rate').filter.match(/"([^"]+)"/)[1];
+check(JSON.stringify(cached[today].rest) === whole, 'Loading only new minutes gives the same result');
+check(Date.now() - Date.parse(reload) < 93 * M, 'Only the missing 90 minutes are loaded');
 
 // MARK: Sign-in answer
 
 const scope = ['health_metrics_and_measurements', 'sleep', 'activity_and_fitness'].map((s) => `https://www.googleapis.com/auth/googlehealth.${s}.readonly`).join(' ');
 const answer = (hash, pending) => { saved.delete('pulse-stress.token'); saved.set('pulse-stress.signin', JSON.stringify(pending)); location.hash = `#${new URLSearchParams(hash)}`; return finishSignIn(); };
-check(answer({ state: 'a', access_token: 't', expires_in: 3600, scope }, { state: 'a' }) === 'ok' && token() === 't' && location.hash === '', 'Sign-in is stored and removed from the address');
-check(answer({ state: 'b', access_token: 't', scope }, { state: 'a' }).error && !token(), 'Sign-in with a wrong state is refused');
-check(answer({ state: 'a', access_token: 't', scope: '' }, { state: 'a' }).error && !token(), 'Missing permissions are explained');
-check(answer({ state: 'a', error: 'interaction_required' }, { state: 'a', quiet: true }) === 'retry', 'Quiet sign-in falls back to Google’s screen');
+check(await answer({ state: 'a', access_token: 't', expires_in: 3600, scope }, { state: 'a' }) === 'ok' && token() === 't' && location.hash === '', 'Sign-in is stored and removed from the address');
+check((await answer({ state: 'b', access_token: 't', scope }, { state: 'a' })).error && !token(), 'Sign-in with a wrong state is refused');
+check((await answer({ state: 'a', access_token: 't', scope: '' }, { state: 'a' })).error && !token(), 'Missing permissions are explained');
+check(await answer({ state: 'a', error: 'interaction_required' }, { state: 'a', quiet: true }) === 'retry', 'Quiet sign-in falls back to Google’s screen');
 
 let opened;
 location.assign = (url) => { opened = new URL(url); };
@@ -130,6 +132,36 @@ signIn('123-abc.apps.googleusercontent.com', true);
 const asked = Object.fromEntries(opened.searchParams);
 check(opened.host === 'accounts.google.com' && asked.redirect_uri === 'https://example.test/app/' && asked.response_type === 'token' && asked.scope === scope && asked.prompt === 'none', 'Sign-in opens Google with the right details');
 check(JSON.parse(saved.get('pulse-stress.signin')).state === asked.state && asked.state.length > 30, 'Sign-in uses a fresh random state');
+
+// MARK: Staying signed in
+
+const ID = '123-abc.apps.googleusercontent.com';
+const lasting = (reply) => { setSecret(ID, 'hush'); renewal.calls.length = 0; renewal.reply = reply; return answer({ state: 'a', code: '4/x+y' }, { state: 'a' }); };
+setSecret(ID, 'hush');
+check(!signedIn(), 'A new secret first needs one sign-in');
+signIn(ID, true);
+const long = Object.fromEntries(opened.searchParams);
+check(long.response_type === 'code' && long.response_mode === 'fragment' && long.access_type === 'offline' && long.prompt === 'consent' && !opened.href.includes('hush'), 'With a secret, a lasting sign-in is requested and the secret is not in the address');
+check(await lasting({ access_token: 'A1', refresh_token: 'R1', expires_in: 3599, scope }) === 'ok' && token() === 'A1' && staysSignedIn(), 'Lasting sign-in is stored');
+check(renewal.calls.length === 1 && renewal.calls[0].code === '4/x+y' && renewal.calls[0].redirect_uri === 'https://example.test/app/', 'The one-time code is exchanged once');
+const hourLater = () => { saved.set('pulse-stress.token', JSON.stringify({ value: 'A1', expires: Date.now() - 1 })); renewal.calls.length = 0; };
+hourLater();
+renewal.reply = { access_token: 'A2', expires_in: 3599, scope };
+opened = null; calls.length = 0;
+check(signedIn() && (await sync(days, 187, () => {}, api)).length === 0 && opened === null, 'An hour later, sync works without opening Google');
+check(renewal.calls.length === 1 && renewal.calls[0].refresh_token === 'R1' && calls.every((c) => c.auth === 'Bearer A2'), 'The sign-in is renewed once per hour');
+hourLater(); renewal.reply = null;
+check(await api.token().then(() => false, (e) => !e.status && !e.code) && staysSignedIn(), 'Offline: the sign-in is kept');
+renewal.reply = { error: 'internal_failure' };
+const before = JSON.stringify(days);
+check(await sync(days, 187, () => {}, api).then(() => false, (e) => e.code === 'internal_failure') && JSON.stringify(days) === before && staysSignedIn(), 'A failed renewal stops the sync and changes nothing');
+renewal.reply = { error: 'invalid_grant' };
+check(await api.token() === null && !signedIn() && secret() === 'hush', 'Withdrawn access asks for a new sign-in and keeps the secret');
+check((await lasting({ error: 'invalid_client', error_description: 'bad' })).error.includes('client secret') && secret() === null, 'A wrong secret is explained and forgotten');
+check((await lasting({ access_token: 'A1', refresh_token: 'R1', scope: '' })).error && !staysSignedIn(), 'A lasting sign-in also needs all three permissions');
+await lasting({ access_token: 'A1', refresh_token: 'R1', expires_in: 3599, scope });
+signOut();
+check(![...saved.values()].join().match(/hush|R1|A1/), 'Deleting everything removes the sign-in');
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL TESTS PASSED');
 process.exit(failures ? 1 : 0);

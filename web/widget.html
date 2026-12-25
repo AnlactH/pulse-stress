@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Stress widget</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+<header><h1>Stress widget</h1></header>
+<section>
+<p>Shows your stress score on your Home Screen and updates by itself. You need the free app Scriptable and about five minutes. Open this page on your iPhone.</p>
+</section>
+<section>
+<h2>1. Get the script</h2>
+<a class="button" href="https://apps.apple.com/app/scriptable/id1405459188">Get Scriptable</a>
+<button class="main" id="copy" disabled>Copy the script</button>
+<p class="soft" id="copied" aria-live="polite"></p>
+<ol>
+<li>Open Scriptable, tap <b>+</b> and paste.</li>
+<li>Tap the title at the top and name it exactly <b>Stress Widget</b>.</li>
+</ol>
+</section>
+<section>
+<h2>2. Get your client secret</h2>
+<p>If your tracker already stays signed in, copy the client ID and secret from its Settings. Otherwise:</p>
+<ol>
+<li>Open your <a href="https://console.cloud.google.com/auth/clients">Google project</a> and tap <b>Stress tracker</b>.</li>
+<li>Copy the <b>client ID</b>. Then tap <b>Add secret</b> and copy the new secret. Google shows it only once.</li>
+</ol>
+<p class="soft">Treat the secret like a password: paste it only into Scriptable.</p>
+</section>
+<section>
+<h2>3. Sign in</h2>
+<ol>
+<li>In Scriptable, run <b>Stress Widget</b> and paste both.</li>
+<li>Sign in to Google. If it shows three boxes, tick them all.</li>
+<li>Tap <b>Open Scriptable</b> and wait until your stress appears.</li>
+</ol>
+</section>
+<section>
+<h2>4. Add the widget</h2>
+<ol>
+<li>Hold an empty spot on your Home Screen, then tap <b>Edit</b>, <b>Add Widget</b> and <b>Scriptable</b>. Pick a size.</li>
+<li>Hold the new widget, tap <b>Edit Widget</b> and choose <b>Stress Widget</b> as the script.</li>
+</ol>
+<p class="soft">iOS decides when a widget updates, so it can be behind. The time on it shows how fresh it is. Tap it to update now and see more.</p>
+</section>
+</main>
+<script type="module" src="widget-page.mjs"></script>
+</body>
+</html>

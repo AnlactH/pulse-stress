@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- `web/`: a stress-only tracker that runs as a web page. No install or signing, same scoring,
+  data goes from Google straight to the phone. With a client secret it renews its own sign-in.
+- `widget/`: a Home Screen and Lock Screen stress widget for the free app Scriptable. Setup
+  guide on the web tracker's `widget.html`.
 - **Stress score** (0–100, 50 = your normal) from the night and from heart rate at rest
   during the day, with a 15-minute timeline, 1–5 check-ins and a 30-day trend.
 - **Ready-made `Pulse.ipa`** on every GitHub release, built by GitHub Actions, for
@@ -26,8 +30,6 @@ All notable changes to this project are documented here. The format is based on
 - Time filters use `<` for the end. Google does not list `<=` as supported, which could
   make older days of heart rate and steps come back empty. Pages are larger and requests
   stay within the limit for unverified apps.
-- `web/`: a stress-only tracker that runs as a web page. No install or signing, same scoring,
-  data goes from Google straight to the phone.
 - Setup uses Google's Personal mode, whose sign-in does not expire every 7 days. The
   reconnect reminder only appears when Google sends an end date.
 - Workout name, heart rate and calories, and the main-sleep flag, are read from the

@@ -67,15 +67,19 @@ export const levelOf = (score) =>
 
 // MARK: Raw samples, all as [milliseconds, value]
 
-/** Minute means, with single impossible one-minute jumps smoothed out. */
-export function heartMinutes(samples) {
+export function minuteMeans(samples) {
   const buckets = new Map();
   for (const [t, v] of samples) {
     const m = Math.floor(t / MIN);
     const b = buckets.get(m) ?? [0, 0];
     buckets.set(m, [b[0] + v, b[1] + 1]);
   }
-  const out = [...buckets].map(([m, [sum, n]]) => [m * MIN, sum / n]).sort((a, b) => a[0] - b[0]);
+  return [...buckets].map(([m, [sum, n]]) => [m * MIN, sum / n]).sort((a, b) => a[0] - b[0]);
+}
+
+/** Smooths single impossible one-minute jumps. */
+export function smoothed(minutes) {
+  const out = [...minutes];
   for (let i = 1; i < out.length - 1; i++) {
     const before = out[i][1] - out[i - 1][1];
     const after = out[i][1] - out[i + 1][1];
@@ -85,6 +89,8 @@ export function heartMinutes(samples) {
   }
   return out;
 }
+
+export const heartMinutes = (samples) => smoothed(minuteMeans(samples));
 
 export const mainSleep = (day) => {
   const all = day?.sleeps ?? [];
