@@ -163,21 +163,27 @@ export function sleepPerformance(days) {
 
 /**
  * @param days day key -> {date, hrv, rhr, resp, temp, sleeps, workouts, rest, restStatus}
+ * @param mix optional personal weights from personal.mjs: {day, signals}. Without it
+ *   the scores are the same as in the Swift app.
  */
-export function analyze(days, performance = sleepPerformance(days)) {
+export function analyze(days, performance = sleepPerformance(days), mix = null) {
   const keys = Object.keys(days).sort();
   const result = {};
   keys.forEach((key, i) => {
     const earlier = keys.slice(0, i);
-    const night = nightScore(days[key], earlier.map((k) => days[k]), performance);
+    const night = nightScore(days[key], earlier.map((k) => days[k]), performance, mix);
     const daytime = daytimeScore(days[key], earlier.map((k) => days[k].rest).filter(Boolean));
-    const parts = [night.score, daytime.score].filter((s) => s != null);
-    result[key] = { date: key, night, daytime, score: parts.length ? mean(parts) : null };
+    const share = mix?.day ?? 0.5;
+    const score = night.score != null && daytime.score != null
+      ? share * daytime.score + (1 - share) * night.score
+      : night.score ?? daytime.score;
+    result[key] = { date: key, night, daytime, score };
   });
   return result;
 }
 
-function nightScore(today, history, performance) {
+function nightScore(today, history, performance, mix) {
+  const weight = (signal) => mix?.signals[signal] ?? SIGNALS[signal].weight;
   const read = (signal, day) => {
     const v = signal === 'sleep' ? performance[day.date] : day[signal];
     return v == null || (signal === 'hrv' && v <= 0) ? null : v;
@@ -198,8 +204,8 @@ function nightScore(today, history, performance) {
   if (!components.some((c) => c.signal === 'hrv' || c.signal === 'rhr')) {
     return { score: null, components, nights };
   }
-  const total = components.reduce((a, c) => a + SIGNALS[c.signal].weight, 0);
-  const sum = components.reduce((a, c) => a + c.score * SIGNALS[c.signal].weight, 0);
+  const total = components.reduce((a, c) => a + weight(c.signal), 0);
+  const sum = components.reduce((a, c) => a + c.score * weight(c.signal), 0);
   return { score: sum / total, components, nights };
 }
 

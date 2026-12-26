@@ -6,7 +6,7 @@ const dateOf = (key) => { const [year, month, day] = key.split('-').map(Number);
 const isoOf = (t) => new Date(t).toISOString();
 
 /** Answers like the Google Health API, with invented data. */
-export function fakeHealth(url, tempStatus = 200) {
+export function fakeHealth(url, tempStatus = 200, fitnessStatus = 200) {
   const u = new URL(url);
   const today = dayKey(Date.now());
   const type = u.pathname.split('/')[5];
@@ -20,6 +20,7 @@ export function fakeHealth(url, tempStatus = 200) {
   if (type === 'daily-resting-heart-rate') return daily('dailyRestingHeartRate', 'beatsPerMinute', (i) => String(i ? 54 + (i % 3) : 62));
   if (type === 'daily-respiratory-rate') return daily('dailyRespiratoryRate', 'breathsPerMinute', () => 14.5);
   if (type === 'daily-sleep-temperature-derivations') return tempStatus === 200 ? daily('dailySleepTemperatureDerivations', 'nightlyTemperatureCelsius', () => 34.1) : { status: tempStatus, body: { error: { message: 'no' } } };
+  if (type === 'daily-vo2-max') return fitnessStatus === 200 ? daily('dailyVo2Max', 'vo2Max', () => 41.5) : { status: fitnessStatus, body: { error: { message: 'no' } } };
   if (type === 'exercise') return reply([]);
   const start = Date.parse(from);
   const minutes = Math.floor((Date.parse(to) - start) / M);

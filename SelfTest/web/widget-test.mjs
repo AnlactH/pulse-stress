@@ -150,6 +150,23 @@ r = await run({ app: true, query: { show: '1' } });
 check(r.alerts[0].message.includes('client secret is invalid') && keychain.has('stress-widget.refresh'), 'Wrong secret is named as the reason');
 keychain.set('stress-widget.secret', 'hush');
 
+
+// MARK: Personal weights from the web tracker
+const signals = { hrv: 0.1, rhr: 0.1, sleep: 0.7, resp: 0.05, temp: 0.05 };
+for (const bad of ['nonsense', '{}', 'null', JSON.stringify({ day: 5, signals }), JSON.stringify({ day: '0.5', signals }), JSON.stringify({ day: 0.5, signals: { hrv: 1 } })]) {
+  r = await run({ app: true, query: { mix: bad } });
+  if (r.alerts[0].title !== 'That did not work' || file().mix) check(false, `Refuses ${bad}`);
+}
+check((await words('small')).includes(score), 'Broken weights are refused and change nothing');
+const mix = { day: 0.2, signals };
+r = await run({ app: true, query: { mix: JSON.stringify({ ...mix, extra: 'x' }) } });
+check(r.alerts[0].title === 'Your widget is up to date' && JSON.stringify(file().mix) === JSON.stringify(mix), 'Weights from the tracker are stored, and nothing else');
+const adjusted = (await words('small')).match(/\d+/)[0];
+check(adjusted !== score, `The widget uses them (${score} becomes ${adjusted})`);
+await run({ app: true, query: { mix: 'standard' } });
+check((await words('small')).includes(score) && file().mix === null, 'And returns to the standard score');
+check(!calls.some((c) => c.type === 'daily-vo2-max'), 'The widget does not ask for cardio fitness');
+
 if (process.argv[2]) await previews(process.argv[2]);
 
 google.refresh = 'revoked'; expire();

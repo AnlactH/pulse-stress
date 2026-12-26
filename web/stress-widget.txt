@@ -167,21 +167,27 @@ function sleepPerformance(days) {
 
 /**
  * @param days day key -> {date, hrv, rhr, resp, temp, sleeps, workouts, rest, restStatus}
+ * @param mix optional personal weights from personal.mjs: {day, signals}. Without it
+ *   the scores are the same as in the Swift app.
  */
-function analyze(days, performance = sleepPerformance(days)) {
+function analyze(days, performance = sleepPerformance(days), mix = null) {
   const keys = Object.keys(days).sort();
   const result = {};
   keys.forEach((key, i) => {
     const earlier = keys.slice(0, i);
-    const night = nightScore(days[key], earlier.map((k) => days[k]), performance);
+    const night = nightScore(days[key], earlier.map((k) => days[k]), performance, mix);
     const daytime = daytimeScore(days[key], earlier.map((k) => days[k].rest).filter(Boolean));
-    const parts = [night.score, daytime.score].filter((s) => s != null);
-    result[key] = { date: key, night, daytime, score: parts.length ? mean(parts) : null };
+    const share = mix?.day ?? 0.5;
+    const score = night.score != null && daytime.score != null
+      ? share * daytime.score + (1 - share) * night.score
+      : night.score ?? daytime.score;
+    result[key] = { date: key, night, daytime, score };
   });
   return result;
 }
 
-function nightScore(today, history, performance) {
+function nightScore(today, history, performance, mix) {
+  const weight = (signal) => mix?.signals[signal] ?? SIGNALS[signal].weight;
   const read = (signal, day) => {
     const v = signal === 'sleep' ? performance[day.date] : day[signal];
     return v == null || (signal === 'hrv' && v <= 0) ? null : v;
@@ -202,8 +208,8 @@ function nightScore(today, history, performance) {
   if (!components.some((c) => c.signal === 'hrv' || c.signal === 'rhr')) {
     return { score: null, components, nights };
   }
-  const total = components.reduce((a, c) => a + SIGNALS[c.signal].weight, 0);
-  const sum = components.reduce((a, c) => a + c.score * SIGNALS[c.signal].weight, 0);
+  const total = components.reduce((a, c) => a + weight(c.signal), 0);
+  const sum = components.reduce((a, c) => a + c.score * weight(c.signal), 0);
   return { score: sum / total, components, nights };
 }
 
@@ -378,11 +384,13 @@ function parseSleep(p) {
  * every time. Raw heart rate is reduced to quarter hours and not kept.
  *
  * @param api {token, fetch, wait, pageSize?}
+ * @param options.fitness also load what only the body age needs: cardio fitness, and
+ *   step totals of days that were finished before step totals were kept
  * @param options.cache minute values per day, {key: {heart, steps}}. With it only
  *   what is new since the last time is loaded.
  * @returns names of the signals that could not be loaded
  */
-async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS, heartDays = HEART_DAYS, nights = true, cache = {} } = {}) {
+async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS, heartDays = HEART_DAYS, nights = true, fitness = true, cache = {} } = {}) {
   const today = dayKey(Date.now());
   const tomorrow = addDays(today, 1);
   const first = addDays(today, -(nightDays - 1));
@@ -420,6 +428,16 @@ async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS, heartD
     await step('resting heart rate', async () => store('rhr', await daily(api, 'dailyRestingHeartRate', 'beatsPerMinute', first, tomorrow)));
     await step('breathing rate', async () => store('resp', await daily(api, 'dailyRespiratoryRate', 'breathsPerMinute', first, tomorrow)));
     await step('skin temperature', async () => store('temp', await daily(api, 'dailySleepTemperatureDerivations', 'nightlyTemperatureCelsius', first, tomorrow)));
+    if (fitness) {
+      await step('cardio fitness', async () => {
+        try {
+          store('vo2', await daily(api, 'dailyVo2Max', 'vo2Max', first, tomorrow));
+        } catch (e) {
+          // Only the body age uses it, so a refusal must not stop everything else.
+          throw e.status === 403 ? new HealthError(400, e.message) : e;
+        }
+      });
+    }
     await step('workouts', async () => {
       const all = await points(api, 'exercise', 'interval.civil_start_time', `${first}T00:00:00`, `${tomorrow}T00:00:00`);
       const byDay = {};
@@ -432,7 +450,7 @@ async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS, heartD
     });
   }
 
-  const open = Array.from({ length: heartDays }, (_, i) => addDays(today, -i)).filter((k) => !days[k]?.final);
+  const open = Array.from({ length: heartDays }, (_, i) => addDays(today, -i)).filter((k) => !days[k]?.final || (fitness && days[k].steps === undefined));
   let failed = false;
   for (const [i, key] of open.entries()) {
     progress(`Loading heart rate, day ${i + 1} of ${open.length}…`, (i + 1) / (open.length + 1));
@@ -450,6 +468,8 @@ async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS, heartD
       const steps = join(known.steps, fresh.filter(([t]) => t).sort((x, y) => x[0] - y[0]));
       cache[key] = { heart, steps };
       const d = day(key);
+      d.steps = steps.reduce((a, [, n]) => a + n, 0);
+      d.worn = heart.length; // minutes
       delete d.rest;
       if (!heart.length) d.restStatus = 'noHeartRate';
       else if (!steps.length) d.restStatus = 'noMovementData';
@@ -494,7 +514,7 @@ const secret = {
 
 function load() {
   // `connected` repeats what the Keychain knows, as that can be closed while the phone is locked.
-  const blank = { days: {}, cache: {}, age: '', syncedAt: 0, nightsAt: 0, connected: false };
+  const blank = { days: {}, cache: {}, age: '', syncedAt: 0, nightsAt: 0, connected: false, mix: null };
   try { return { ...blank, ...JSON.parse(files.readString(path)) }; } catch { return blank; }
 }
 let data = load();
@@ -561,7 +581,7 @@ async function update(everything) {
     || (data.days[today]?.hrv == null && Date.now() - data.nightsAt > 45 * MINUTE);
   if (everything) data.cache = {};
   await sync(data.days, 208 - 0.7 * (Number(data.age) || 30), (text) => console.log(text), api, {
-    nights, nightDays: everything ? NIGHT_DAYS : 3, heartDays: everything ? HEART_DAYS : 3, cache: data.cache,
+    nights, fitness: false, nightDays: everything ? NIGHT_DAYS : 3, heartDays: everything ? HEART_DAYS : 3, cache: data.cache,
   });
   if (nights) data.nightsAt = Date.now();
   data.syncedAt = Date.now();
@@ -633,6 +653,19 @@ async function finishSetUp({ code, state }) {
   return true;
 }
 
+/** Personal weights sent by the web tracker. Anything can open a link, so check them. */
+function takeMix(sent) {
+  if (sent === 'standard') { data.mix = null; save(); return true; }
+  try {
+    const { day, signals } = JSON.parse(sent);
+    const all = [day, ...Object.keys(SIGNALS).map((k) => signals[k])];
+    if (!all.every((v) => typeof v === 'number' && v > 0 && v < 1)) return false;
+    data.mix = { day, signals: Object.fromEntries(Object.keys(SIGNALS).map((k) => [k, signals[k]])) };
+    save();
+    return true;
+  } catch { return false; }
+}
+
 // MARK: Drawing
 
 const shade = (light, dark) => Color.dynamic(new Color(light), new Color(dark));
@@ -655,7 +688,7 @@ function text(parent, value, font, color = INK, lines = 1) {
 /** What to show today. */
 function summary() {
   const today = dayKey(Date.now());
-  const result = analyze(data.days)[today];
+  const result = analyze(data.days, undefined, data.mix)[today];
   const until = data.cache[today]?.heart.at(-1)?.[0];
   const base = { result, until, parts: '' };
   if (!data.connected) return { ...base, title: 'Tap to sign in', hint: 'Google sign-in needed' };
@@ -787,7 +820,11 @@ if (config.runsInApp) {
   let show = asked.show === '1';
   let everything = false;
   if (asked.code) show = everything = await finishSetUp(asked);
-  else if (asked.error) await say('Not connected', 'Google sign-in was cancelled.');
+  else if (asked.mix) {
+    const taken = takeMix(asked.mix);
+    await say(taken ? 'Your widget is up to date' : 'That did not work', taken ? 'It now mixes the body signals the same way as your tracker.' : 'Please open the tracker and send it again.');
+    show = taken && data.connected;
+  } else if (asked.error) await say('Not connected', 'Google sign-in was cancelled.');
   else if (!secret.get('refresh')) { await setUp(); show = false; }
   else if (!show) {
     const choice = await say('Stress widget', 'Add it to your Home Screen as a Scriptable widget and choose this script.', 'Show my stress', 'Reload the last weeks', 'Sign in again', 'Remove everything from this phone');

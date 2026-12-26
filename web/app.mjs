@@ -1,6 +1,7 @@
-import { WINDOW, addDays, agreement, analyze, dayKey, dayStart, levelOf, measuredAt } from './engine.mjs';
+import { SIGNALS, WINDOW, addDays, agreement, analyze, dayKey, dayStart, levelOf, measuredAt } from './engine.mjs';
 import { api, awaitingCode, finishSignIn, forgetToken, pasteCode, redirectURI, secret, setSecret, signIn, signOut, signedIn, snapshot, staysSignedIn, takeAnswer } from './health.mjs';
 import { sync } from './sync.mjs';
+import { AGE_DAYS, AGE_SETTLED, NEED, bodyAge, learnMix } from './personal.mjs';
 import { demoData } from './demo.mjs';
 
 const STORE = 'pulse-stress.data';
@@ -17,7 +18,7 @@ const FEEL = ['Calm', 'Okay', 'So-so', 'Tense', 'Stressed'];
 const VERDICT = { low: 'Calmer than your normal', usual: 'About your normal', raised: 'Higher than your normal', high: 'Much higher than your normal' };
 
 const load = () => {
-  const blank = { clientId: '', age: '', days: {}, checkIns: [], syncedAt: null };
+  const blank = { clientId: '', age: '', sex: '', adjust: true, days: {}, checkIns: [], syncedAt: null };
   try { return { ...blank, ...JSON.parse(localStorage.getItem(STORE)) }; } catch { return blank; }
 };
 let data = load();
@@ -26,14 +27,18 @@ let busy = null; // progress text while syncing
 let note = null;
 let picked = dayKey(Date.now());
 let results = {};
+let learned = { status: 'learning', have: { checkIns: 0, days: 0, calm: 0, tense: 0 } };
+let standard = {}; // the same days without personal weights
 
 function save() {
   if (demo) return;
   try { localStorage.setItem(STORE, JSON.stringify(data)); } catch { note = 'This phone is out of storage, so the last change was not saved.'; }
 }
 function compute() {
-  results = analyze(data.days);
-  for (const c of data.checkIns) c.score = measuredAt(c.t, results) ?? c.score ?? null;
+  standard = analyze(data.days);
+  for (const c of data.checkIns) c.score = measuredAt(c.t, standard) ?? c.score ?? null;
+  learned = learnMix(data.checkIns, standard);
+  results = learned.mix && data.adjust ? analyze(data.days, undefined, learned.mix) : standard;
 }
 const maxHR = () => 208 - 0.7 * (Number(data.age) || 30);
 
@@ -163,15 +168,81 @@ function feelings() {
     ? match.matches
       ? `The score fits how you feel: ${Math.round(match.stressed)} on average when you felt stressed, ${Math.round(match.calm)} when calm.`
       : `So far the score doesn’t clearly follow how you feel (${Math.round(match.stressed)} when stressed, ${Math.round(match.calm)} when calm).`
-    : 'After about 5 calm and 5 stressed check-ins, you’ll see whether the score fits how you feel.';
+    : 'Check in a few times a day, when you feel calm as well as when you feel stressed.';
   return `<section><h2>How do you feel right now?</h2>
     <div class="feel">${FEEL.map((f, i) => `<button data-feel="${i + 1}"><b>${i + 1}</b>${f}</button>`).join('')}</div>
     ${today.length ? `<p>${today.map((c) => `${clock(c.t)} ${FEEL[c.level - 1].toLowerCase()}`).join(', ')} <button data-do="undo">Undo last</button></p>` : ''}
     <p class="soft">${sentence}</p></section>`;
 }
 
+const NAMES = { day: 'Heart rate while still', hrv: 'Heart rate variability', rhr: 'Resting heart rate', sleep: 'Sleep', resp: 'Breathing', temp: 'Skin temperature' };
+const percent = (v) => `${Math.round(v * 100)}%`;
+
+/** How the score adjusts itself to the check-ins. */
+function personal() {
+  const { status, have, before, after, mix } = learned;
+  if (status === 'learning') {
+    const left = Object.fromEntries(Object.entries(NEED).map(([k, n]) => [k, Math.max(0, n - have[k])]));
+    const more = Math.max(left.checkIns, left.days, left.calm + left.tense);
+    const both = [left.calm && `${left.calm} calm (1 or 2)`, left.tense && `${left.tense} stressed (4 or 5)`].filter(Boolean).join(' and ');
+    const missing = `${more} more ${more === 1 ? 'check-in' : 'check-ins'}${left.days ? ` on ${left.days} more ${left.days === 1 ? 'day' : 'days'}` : ''}${both ? `, at least ${both}` : ''}`;
+    return `<section><h2>Adjusting to you</h2>
+      <p>The score learns from your check-ins which body signals follow how you feel.</p>
+      <div class="bar" role="img" aria-label="${have.checkIns} of ${NEED.checkIns} check-ins"><i style="width:${Math.min(100, (have.checkIns / NEED.checkIns) * 100)}%"></i></div>
+      <p class="soft">Still needed: ${missing}. A check-in counts after the next update, if there is a night score and you were sitting still around that time.</p></section>`;
+  }
+  if (status === 'standard') {
+    return `<section><h2>Adjusting to you</h2><p>The standard score already fits you best, so nothing was changed.</p>
+      <p class="soft">Tested on ${have.checkIns} check-ins from ${have.days} days. It is tested again after every check-in.</p></section>`;
+  }
+  const rows = [['day', mix.day, 0.5], ...Object.entries(mix.signals).map(([k, v]) => [k, v * (1 - mix.day), SIGNALS[k].weight / 2])]
+    .map(([k, now, was]) => `<tr><td>${NAMES[k]}</td><td>${percent(now)}</td><td class="soft">${percent(was)}</td></tr>`).join('');
+  const [mine, usual] = [results[picked]?.score, standard[picked]?.score];
+  return `<section><h2>${data.adjust ? 'Adjusted to you' : 'Adjustment is off'}</h2>
+    <p>Of two moments, your adjusted score picks the more stressful one ${percent(after)} of the time. The standard score manages ${percent(before)}.</p>
+    ${data.adjust && mine != null ? `<p>${esc(dayName(picked))}: <b>${Math.round(mine)}</b>, standard score ${Math.round(usual)}.</p>` : ''}
+    <table><tr><th>Counts towards the score</th><th>You</th><th>Standard</th></tr>${rows}</table>
+    <p class="soft">Learned from ${have.checkIns} check-ins and tested on days it had not seen. It keeps learning.${demo ? '' : ' Your widget keeps the last version you sent.'}</p>
+    <div class="row"><button data-do="adjust">${data.adjust ? 'Use the standard score' : 'Use my adjusted score'}</button>
+    ${demo ? '' : `<a class="button" href="scriptable:///run/Stress%20Widget?mix=${encodeURIComponent(data.adjust ? JSON.stringify(mix) : 'standard')}">Send to my widget</a>`}</div></section>`;
+}
+
+const sexField = (id) => `<label>Sex (typical values differ)<select id="${id}">${[['', 'Rather not say'], ['female', 'Female'], ['male', 'Male']]
+  .map(([v, name]) => `<option value="${v}" ${v === data.sex ? 'selected' : ''}>${name}</option>`).join('')}</select></label>`;
+
+function bodyAgeCard() {
+  const r = bodyAge(data.days, data);
+  const card = (inner) => `<section><h2>Body age</h2>${inner}</section>`;
+  if (r.status === 'profile') {
+    return card(`<p>Compares your fitness, pulse, steps and sleep with what is typical for your age.</p>
+      <label>Your age<input id="body-age" type="number" inputmode="numeric" min="18" max="110"></label>${sexField('body-sex')}
+      <button class="main" data-do="profile">Work out my body age</button><p class="soft">Both stay on this phone.</p>`);
+  }
+  if (r.status === 'young') return card('<p>The studies behind this only looked at adults, so there is no body age under 18.</p>');
+  if (r.status === 'learning') {
+    return card(`<p>Needs ${AGE_DAYS} days with a resting heart rate. You have ${r.days} so far.</p><div class="bar" aria-hidden="true"><i style="width:${(r.days / AGE_DAYS) * 100}%"></i></div>`);
+  }
+  const off = Math.round(Math.abs(r.delta));
+  const verdict = off < 1 ? 'About your real age' : `${off} ${off === 1 ? 'year' : 'years'} ${r.delta < 0 ? 'younger' : 'older'} than you are`;
+  const show = {
+    fitness: ['Cardio fitness', (v) => v.toFixed(0)],
+    pulse: ['Resting heart rate', (v) => `${Math.round(v)} bpm`],
+    steps: ['Steps a day', (v) => Math.round(v / 100) * 100],
+    sleep: ['Sleep', (v) => `${v.toFixed(1)} h`],
+  };
+  const signed = (v) => (Math.abs(v) < 0.05 ? '0' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`);
+  const rows = r.parts.map((p) => {
+    const [name, format] = show[p.key];
+    return `<tr><td>${name}</td><td>${format(p.value).toLocaleString()}</td><td class="soft">${format(p.typical).toLocaleString()}</td><td>${signed(p.years)}</td></tr>`;
+  }).join('');
+  return card(`<div class="now"><span class="big">${Number(data.age) + Math.sign(r.delta) * off}</span><div><p class="verdict">${verdict}</p><p class="soft">Give or take ${Math.ceil(r.range)} years</p></div></div>
+    <table><tr><th></th><th>You</th><th>Typical</th><th>Years</th></tr>${rows}</table>
+    <p class="soft">${r.early ? `Early estimate from ${r.days} days. It settles after ${AGE_SETTLED}. ` : 'From your last 30 days. '}${r.parts.some((p) => p.key === 'fitness') ? '' : 'Your Fitbit has not worked out a cardio fitness value yet, which would make this more exact. '}Based on large studies of how habits and life expectancy go together. It is an estimate, not a medical result.</p>`);
+}
+
 const settings = () => `<details id="settings"><summary>Settings</summary>
   <label>Your age (used to tell exercise from stress)<input id="age" type="number" inputmode="numeric" min="10" max="110" value="${esc(data.age)}"></label>
+  ${sexField('sex')}
   <label>Google client ID<input id="client" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(data.clientId)}"></label>
   <div class="row"><button data-do="settings">Save</button><button data-do="wipe">Delete everything on this phone</button></div>
   ${staysSignedIn() ? '<p>Signed in. This page renews it by itself.</p><div class="row"><button data-do="copySecret">Copy client secret for the widget</button></div>' : ''}
@@ -216,7 +287,7 @@ function render() {
     ${note ? `<section><p class="note">${esc(note)}</p></section>` : ''}${demo ? '' : finish()}
     <section>${scoreBlock(day)}</section>
     ${picked === dayKey(Date.now()) ? feelings() : ''}
-    ${timeline(picked, day)}${lastNight(day)}${trend()}${demo ? '' : stay() + settings()}`;
+    ${timeline(picked, day)}${lastNight(day)}${trend()}${personal()}${bodyAgeCard()}${demo ? '' : stay() + settings()}`;
 }
 
 // MARK: Actions
@@ -282,8 +353,23 @@ const actions = {
     if (!validClient(readClient())) { note = 'That doesn’t look like a Google client ID, so nothing was saved.'; render(); return; }
     if (readClient() !== data.clientId) signOut(); // the old sign-in belongs to the old ID
     data.age = document.getElementById('age').value;
+    data.sex = document.getElementById('sex').value;
     data.clientId = readClient();
     note = 'Saved.';
+    save();
+    render();
+  },
+  adjust() {
+    data.adjust = !data.adjust;
+    compute();
+    save();
+    render();
+  },
+  profile() {
+    const age = Number(document.getElementById('body-age').value);
+    if (!(age >= 1 && age <= 110)) { note = 'Please enter your age first.'; render(); scrollTo({ top: 0 }); return; }
+    data.age = String(Math.round(age));
+    data.sex = document.getElementById('body-sex').value;
     save();
     render();
   },
@@ -299,6 +385,7 @@ const actions = {
   undo() {
     const last = data.checkIns.findLastIndex((c) => dayKey(c.t) === picked);
     if (last >= 0) data.checkIns.splice(last, 1);
+    compute();
     save();
     render();
   },

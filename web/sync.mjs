@@ -97,11 +97,13 @@ export function parseSleep(p) {
  * every time. Raw heart rate is reduced to quarter hours and not kept.
  *
  * @param api {token, fetch, wait, pageSize?}
+ * @param options.fitness also load what only the body age needs: cardio fitness, and
+ *   step totals of days that were finished before step totals were kept
  * @param options.cache minute values per day, {key: {heart, steps}}. With it only
  *   what is new since the last time is loaded.
  * @returns names of the signals that could not be loaded
  */
-export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS, heartDays = HEART_DAYS, nights = true, cache = {} } = {}) {
+export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS, heartDays = HEART_DAYS, nights = true, fitness = true, cache = {} } = {}) {
   const today = dayKey(Date.now());
   const tomorrow = addDays(today, 1);
   const first = addDays(today, -(nightDays - 1));
@@ -139,6 +141,16 @@ export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS,
     await step('resting heart rate', async () => store('rhr', await daily(api, 'dailyRestingHeartRate', 'beatsPerMinute', first, tomorrow)));
     await step('breathing rate', async () => store('resp', await daily(api, 'dailyRespiratoryRate', 'breathsPerMinute', first, tomorrow)));
     await step('skin temperature', async () => store('temp', await daily(api, 'dailySleepTemperatureDerivations', 'nightlyTemperatureCelsius', first, tomorrow)));
+    if (fitness) {
+      await step('cardio fitness', async () => {
+        try {
+          store('vo2', await daily(api, 'dailyVo2Max', 'vo2Max', first, tomorrow));
+        } catch (e) {
+          // Only the body age uses it, so a refusal must not stop everything else.
+          throw e.status === 403 ? new HealthError(400, e.message) : e;
+        }
+      });
+    }
     await step('workouts', async () => {
       const all = await points(api, 'exercise', 'interval.civil_start_time', `${first}T00:00:00`, `${tomorrow}T00:00:00`);
       const byDay = {};
@@ -151,7 +163,7 @@ export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS,
     });
   }
 
-  const open = Array.from({ length: heartDays }, (_, i) => addDays(today, -i)).filter((k) => !days[k]?.final);
+  const open = Array.from({ length: heartDays }, (_, i) => addDays(today, -i)).filter((k) => !days[k]?.final || (fitness && days[k].steps === undefined));
   let failed = false;
   for (const [i, key] of open.entries()) {
     progress(`Loading heart rate, day ${i + 1} of ${open.length}…`, (i + 1) / (open.length + 1));
@@ -169,6 +181,8 @@ export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS,
       const steps = join(known.steps, fresh.filter(([t]) => t).sort((x, y) => x[0] - y[0]));
       cache[key] = { heart, steps };
       const d = day(key);
+      d.steps = steps.reduce((a, [, n]) => a + n, 0);
+      d.worn = heart.length; // minutes
       delete d.rest;
       if (!heart.length) d.restStatus = 'noHeartRate';
       else if (!steps.length) d.restStatus = 'noMovementData';

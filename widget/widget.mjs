@@ -22,7 +22,7 @@ const secret = {
 
 function load() {
   // `connected` repeats what the Keychain knows, as that can be closed while the phone is locked.
-  const blank = { days: {}, cache: {}, age: '', syncedAt: 0, nightsAt: 0, connected: false };
+  const blank = { days: {}, cache: {}, age: '', syncedAt: 0, nightsAt: 0, connected: false, mix: null };
   try { return { ...blank, ...JSON.parse(files.readString(path)) }; } catch { return blank; }
 }
 let data = load();
@@ -89,7 +89,7 @@ async function update(everything) {
     || (data.days[today]?.hrv == null && Date.now() - data.nightsAt > 45 * MINUTE);
   if (everything) data.cache = {};
   await sync(data.days, 208 - 0.7 * (Number(data.age) || 30), (text) => console.log(text), api, {
-    nights, nightDays: everything ? NIGHT_DAYS : 3, heartDays: everything ? HEART_DAYS : 3, cache: data.cache,
+    nights, fitness: false, nightDays: everything ? NIGHT_DAYS : 3, heartDays: everything ? HEART_DAYS : 3, cache: data.cache,
   });
   if (nights) data.nightsAt = Date.now();
   data.syncedAt = Date.now();
@@ -161,6 +161,19 @@ async function finishSetUp({ code, state }) {
   return true;
 }
 
+/** Personal weights sent by the web tracker. Anything can open a link, so check them. */
+function takeMix(sent) {
+  if (sent === 'standard') { data.mix = null; save(); return true; }
+  try {
+    const { day, signals } = JSON.parse(sent);
+    const all = [day, ...Object.keys(SIGNALS).map((k) => signals[k])];
+    if (!all.every((v) => typeof v === 'number' && v > 0 && v < 1)) return false;
+    data.mix = { day, signals: Object.fromEntries(Object.keys(SIGNALS).map((k) => [k, signals[k]])) };
+    save();
+    return true;
+  } catch { return false; }
+}
+
 // MARK: Drawing
 
 const shade = (light, dark) => Color.dynamic(new Color(light), new Color(dark));
@@ -183,7 +196,7 @@ function text(parent, value, font, color = INK, lines = 1) {
 /** What to show today. */
 function summary() {
   const today = dayKey(Date.now());
-  const result = analyze(data.days)[today];
+  const result = analyze(data.days, undefined, data.mix)[today];
   const until = data.cache[today]?.heart.at(-1)?.[0];
   const base = { result, until, parts: '' };
   if (!data.connected) return { ...base, title: 'Tap to sign in', hint: 'Google sign-in needed' };
@@ -315,7 +328,11 @@ if (config.runsInApp) {
   let show = asked.show === '1';
   let everything = false;
   if (asked.code) show = everything = await finishSetUp(asked);
-  else if (asked.error) await say('Not connected', 'Google sign-in was cancelled.');
+  else if (asked.mix) {
+    const taken = takeMix(asked.mix);
+    await say(taken ? 'Your widget is up to date' : 'That did not work', taken ? 'It now mixes the body signals the same way as your tracker.' : 'Please open the tracker and send it again.');
+    show = taken && data.connected;
+  } else if (asked.error) await say('Not connected', 'Google sign-in was cancelled.');
   else if (!secret.get('refresh')) { await setUp(); show = false; }
   else if (!show) {
     const choice = await say('Stress widget', 'Add it to your Home Screen as a Scriptable widget and choose this script.', 'Show my stress', 'Reload the last weeks', 'Sign in again', 'Remove everything from this phone');

@@ -1,6 +1,7 @@
 // Same scenarios as the "Stress engine" section of the Swift self-tests, plus
 // a sync against a fake Google Health API. Run: node SelfTest/web/test.mjs
 import { addDays, agreement, analyze, dayKey, dayStart, heartMinutes, measuredAt, restWindows } from '../../web/engine.mjs';
+import { AGE_DAYS, NEED, bodyAge, learnMix, typicalFitness } from '../../web/personal.mjs';
 import { fakeHealth } from './fake-health.mjs';
 
 let failures = 0;
@@ -59,6 +60,84 @@ const felt = (level, scores) => scores.map((score) => ({ level, score }));
 check(agreement([...felt(5, [80, 85, 90, 82, 88]), ...felt(1, [45, 50, 40, 48, 52])]).matches === true, 'Clear difference: score matches the feeling');
 check(agreement(felt(5, [80, 85, 90, 82, 88])) === null, 'One group only: no statement');
 
+// MARK: Personal mix
+
+const tenseDays = { ...Object.fromEntries([...history(10), record(KEY, 40, 62, bump(14, 15.5, 20)), record(addDays(KEY, 1), 60, 55)].map((r) => [r.day.date, r])) };
+const scored = (mix) => {
+  const all = Object.fromEntries(Object.values(tenseDays).map((r) => [r.day.date, r.day]));
+  for (const r of Object.values(tenseDays)) r.day.rest = restWindows(r.day, all[addDays(r.day.date, 1)], heartMinutes(r.heart), r.steps, 187);
+  return analyze(all, undefined, mix)[KEY];
+};
+const plain = scored();
+const same = scored({ day: 0.5, signals: { hrv: 0.4, rhr: 0.25, sleep: 0.2, resp: 0.1, temp: 0.05 } });
+check(near(plain.score, (plain.night.score + plain.daytime.score) / 2, 1e-9) && near(same.score, plain.score, 1e-9), 'Standard weights give the standard score');
+const nightly = scored({ day: 0.2, signals: { hrv: 0.4, rhr: 0.25, sleep: 0.2, resp: 0.1, temp: 0.05 } });
+check(near(nightly.score, 0.2 * plain.daytime.score + 0.8 * plain.night.score, 1e-9), 'A personal balance of day and night is applied');
+
+// People whose feelings follow a known mix, so what is learned can be checked.
+function person(seed, count, follows, noise = 0.8) {
+  let s = seed;
+  const u = () => { s = (s * 48271) % 2147483647; return s / 2147483647; };
+  const g = () => Math.sqrt(-2 * Math.log(u())) * Math.cos(2 * Math.PI * u());
+  const at = (z) => 100 / (1 + Math.exp(-1.1 * z));
+  const results = {};
+  const checkIns = [];
+  for (let d = 0; d < count; d++) {
+    const key = addDays('2026-01-01', d);
+    const z = { hrv: g(), rhr: g(), sleep: g(), resp: g(), temp: g() };
+    const windows = [];
+    for (const hour of [10, 15, 20]) {
+      const now = g();
+      windows.push({ start: dayStart(key) + hour * H, score: at(now) });
+      const felt = Object.entries(follows).reduce((a, [k, v]) => a + v * (k === 'day' ? now : z[k]), 0) + noise * g();
+      checkIns.push({ t: dayStart(key) + hour * H + M, level: Math.min(5, Math.max(1, Math.round(3 + felt))) });
+    }
+    results[key] = { night: { score: 50, components: Object.entries(z).map(([signal, v]) => ({ signal, score: at(v) })) }, daytime: { windows } };
+  }
+  return [checkIns, results];
+}
+const hrvPerson = learnMix(...person(5, 25, { hrv: 1.2, day: 0.2 }));
+check(hrvPerson.status === 'personal' && hrvPerson.mix.signals.hrv > 0.5 && hrvPerson.mix.day < 0.45, `Learns that nights and HRV matter most (HRV ${hrvPerson.mix?.signals.hrv.toFixed(2)}, day ${hrvPerson.mix?.day.toFixed(2)})`);
+const dayPerson = learnMix(...person(6, 25, { day: 1.3 }));
+check(dayPerson.status === 'personal' && dayPerson.mix.day > 0.6, `Learns that the day matters most (${dayPerson.mix?.day.toFixed(2)})`);
+check([hrvPerson, dayPerson].every((l) => near(Object.values(l.mix.signals).reduce((a, v) => a + v, 0), 1, 1e-9) && Object.values(l.mix.signals).every((v) => v > 0) && l.mix.day < 1 && l.after > l.before), 'Weights stay valid, and every signal still counts');
+const unrelated = Array.from({ length: 40 }, (_, i) => learnMix(...person(100 + i, 20, {})).status);
+check(unrelated.filter((s) => s === 'personal').length <= 4, `Feelings unrelated to the body rarely change the score (${unrelated.filter((s) => s === 'personal').length} of 40)`);
+const [some, theirs] = person(5, 25, { hrv: 1.2 });
+check(learnMix([], {}).status === 'learning' && learnMix(some.slice(0, NEED.checkIns - 1), theirs).status === 'learning', 'Too few check-ins change nothing');
+check(learnMix(some.map((c) => ({ ...c, level: 5 })), theirs).have.calm === 0 && learnMix(some.map((c) => ({ ...c, level: 5 })), theirs).status === 'learning', 'Only stressed check-ins change nothing');
+check(learnMix([...some, ...some.map((c) => ({ ...c, t: c.t + M }))], theirs).have.checkIns === some.length, 'Tapping again within minutes counts once');
+check(learnMix(some, {}).have.checkIns === 0, 'Check-ins without measurements do not count');
+
+// MARK: Body age
+
+const TODAY = '2026-06-30';
+const life = (n, v) => Object.fromEntries(Array.from({ length: n }, (_, i) => {
+  const date = addDays(TODAY, -i);
+  return [date, { date, worn: 1300, sleeps: [{ start: dayStart(date) - H, end: dayStart(date) + 7 * H, asleep: v.sleep * 60, main: true }], ...v }];
+}));
+const ageOf = (v, profile, n = 30) => bodyAge(life(n, v), profile, TODAY);
+for (const [age, sex, vo2, rhr] of [[25, 'male', 48.0, 64], [45, 'female', 26.7, 66.4], [65, 'male', 28.2, 64]]) {
+  const r = ageOf({ rhr, vo2, steps: 6800, sleep: 7 }, { age, sex });
+  check(near(r.age, age, 0.1), `Typical ${sex} of ${age} has a body age of ${r.age.toFixed(1)}`);
+}
+const thirty = { age: '30', sex: 'male' };
+const fit = ageOf({ rhr: 50, vo2: 56, steps: 11000, sleep: 7.5 }, thirty);
+const unfit = ageOf({ rhr: 80, vo2: 34, steps: 3000, sleep: 5.5 }, thirty);
+check(fit.age < 26 && unfit.age > 35 && !fit.early, `Fit is younger, unfit is older (${fit.age.toFixed(1)}, ${unfit.age.toFixed(1)})`);
+check([fit, unfit].every((r) => near(r.parts.reduce((a, p) => a + p.years, 0), r.delta, 1e-9)), 'The parts add up to the result');
+const wild = ageOf({ rhr: 200, vo2: 1, steps: 0, sleep: 1 }, thirty);
+check(wild.parts.every((p) => Math.abs(p.years) <= 6), 'No single part counts more than 6 years');
+const bare = ageOf({ rhr: 74, steps: 6800, sleep: 7 }, thirty);
+const withFitness = ageOf({ rhr: 74, vo2: 45.2, steps: 6800, sleep: 7 }, thirty);
+check(bare.parts.length === 3 && near(bare.delta, 2 * withFitness.delta, 0.05), 'Without a cardio fitness value, the pulse counts fully');
+check(ageOf({ rhr: 64 , sleep: 7 }, thirty, AGE_DAYS - 1).status === 'learning' && ageOf({ rhr: 64, sleep: 7 }, thirty, AGE_DAYS).early === true, `First estimate after ${AGE_DAYS} days, marked as early`);
+check(bodyAge({}, { age: '' }).status === 'profile' && bodyAge({}, thirty).status === 'learning' && ageOf({ rhr: 60, sleep: 7 }, { age: 16 }).status === 'young', 'Missing age, no data and under 18 are handled');
+const noWear = life(30, { rhr: 64, steps: 6800, sleep: 7 });
+for (const d of Object.values(noWear).slice(0, 10)) { d.worn = 200; d.steps = 100; }
+check(near(bodyAge(noWear, thirty, TODAY).parts.find((p) => p.key === 'steps').value, 6800, 1), 'Days without the band do not count as days without steps');
+check(near(typicalFitness(30, 'male'), 45.2, 1e-9) && typicalFitness(19, 'male') === 48 && typicalFitness(90, 'female') === 18.3 && near(typicalFitness(25, ''), 42.8, 1e-9), 'Typical fitness is read between the table’s ages');
+
 // MARK: Sync against a fake Google Health API
 
 const saved = new Map([['pulse-stress.token', JSON.stringify({ value: 'fake', expires: Date.now() + H })]]);
@@ -73,6 +152,7 @@ const { sync } = await import('../../web/sync.mjs');
 const today = dayKey(Date.now());
 const calls = [];
 let tempStatus = 200;
+let fitnessStatus = 200;
 const renewal = { calls: [], reply: null };
 globalThis.fetch = async (url, init) => {
   const u = new URL(url);
@@ -82,7 +162,7 @@ globalThis.fetch = async (url, init) => {
     return { ok: !renewal.reply.error, status: renewal.reply.error ? 400 : 200, json: async () => renewal.reply };
   }
   calls.push({ type: u.pathname.split('/')[5], filter: u.searchParams.get('filter'), host: u.host, auth: init.headers.Authorization, page: u.searchParams.get('pageToken') });
-  const { status, body } = fakeHealth(url, tempStatus);
+  const { status, body } = fakeHealth(url, tempStatus, fitnessStatus);
   return { ok: status === 200, status, headers: new Headers(), json: async () => body };
 };
 
@@ -95,6 +175,16 @@ check(analyze(days)[today].night.score > 80, 'Synced night is scored');
 const yesterday = analyze(days)[addDays(today, -1)];
 check(yesterday.daytime.status === 'ready' && near(yesterday.daytime.score, 50, 5), 'Synced day is scored');
 check(!JSON.stringify(days).includes('beatsPerMinute') && JSON.stringify(days).length < 400_000, `Stored data stays small (${Math.round(JSON.stringify(days).length / 1024)} KB)`);
+check(days[today].vo2 === 41.5 && days[addDays(today, -3)].steps === 80 && days[addDays(today, -3)].worn === 1440, 'Cardio fitness, steps and wearing time are stored');
+// Days saved by the version before this one have no step totals yet.
+const old = [5, 6].map((i) => days[addDays(today, -i)]);
+for (const d of old) { delete d.steps; delete d.worn; }
+calls.length = 0;
+await sync(days, 187, () => {}, api, { fitness: false });
+check(!old[0].steps && !calls.some((c) => c.type === 'daily-vo2-max'), 'The widget does not load what only the body age needs');
+fitnessStatus = 403;
+check((await sync(days, 187, () => {}, api)).join() === 'cardio fitness' && old.every((d) => d.steps === 80), 'Older days get their steps, and refused cardio fitness stops nothing');
+fitnessStatus = 200;
 calls.length = 0;
 tempStatus = 400;
 const problems = await sync(days, 187, () => {}, api);

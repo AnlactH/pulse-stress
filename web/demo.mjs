@@ -24,6 +24,7 @@ export function demoData() {
       rhr: (tense ? 60 : 56) + noise(2),
       resp: 14.4 + noise(0.5),
       temp: 34.2 + noise(0.4),
+      vo2: 44 + noise(0.6),
       sleeps: [{ start: start + bed * H, end: start + wake * H, asleep: (wake - bed) * 60 * (tense ? 0.8 : 0.93), main: true }],
       workouts: i % 3 === 1 ? [{ start: start + 18 * H, end: start + 18.75 * H }] : [],
     };
@@ -41,6 +42,8 @@ export function demoData() {
       if (walking) steps.push([start + m * M, 90]);
     }
     raw[key] = { heart: heartMinutes(heart), steps };
+    days[key].steps = Math.round(8200 + noise(2500));
+    days[key].worn = heart.length;
   }
   for (const key of Object.keys(days)) {
     days[key].rest = restWindows(days[key], days[addDays(key, 1)], raw[key].heart, raw[key].steps, 187);
@@ -53,5 +56,5 @@ export function demoData() {
     if (tense) checkIns.unshift({ t: start + 10.9 * H, level: 4, score: null });
   }
   // Before noon there is little to see for today yet.
-  return { clientId: '', age: '', days, checkIns: checkIns.sort((a, b) => a.t - b.t), syncedAt: null, show: new Date(now).getHours() < 13 ? addDays(today, -5) : today };
+  return { clientId: '', age: '38', sex: '', adjust: true, days, checkIns: checkIns.sort((a, b) => a.t - b.t), syncedAt: null, show: new Date(now).getHours() < 13 ? addDays(today, -5) : today };
 }
