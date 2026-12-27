@@ -451,6 +451,7 @@ const drawn = readFileSync(new URL('../../web/screens.mjs', import.meta.url), 'u
 check(css.includes(`\n.${invisible} { position: absolute;`) && !new RegExp(`class="[^"]*\\b${invisible}\\b`).test(drawn), 'The invisible vibration switch shares its style with nothing on the screens');
 const rules = [...css.matchAll(/^(\.[a-z][\w-]*) \{/gm)].map((m) => m[1]);
 check(new Set(rules).size === rules.length, 'No style is given twice under the same name');
+check(css.includes('html { scrollbar-width: none; }'), 'No line shows at the side while the page scrolls');
 check(css.includes('#app :focus { outline: none; }') && css.includes('-webkit-tap-highlight-color: transparent'), 'A tapped chart gets no colored frame from the browser');
 const worse = [['hrv', 0.8], ['rhr', 1.1], ['resp', 1.1], ['temp', 1.05]].every(([signal, factor]) => {
   const [a, b] = [sample(), sample()];

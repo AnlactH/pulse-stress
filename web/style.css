@@ -5,6 +5,9 @@
   --card: rgba(24, 17, 12, .7); --well: #0d0805; --line: rgba(255, 255, 255, .09); --press: rgba(255, 255, 255, .12);
 }
 * { box-sizing: border-box; margin: 0; }
+/* No line at the side while scrolling. The first is for iOS 18.2 or later, the second for older browsers. */
+html { scrollbar-width: none; }
+::-webkit-scrollbar { display: none; }
 html { background: #110b07; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
 /* The background follows the score on the screen, see glow() in draw.mjs. Named as colors so that they fade. */
 @property --glow { syntax: '<color>'; inherits: false; initial-value: #b89a70; }
