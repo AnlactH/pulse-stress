@@ -346,13 +346,13 @@ for (const d of Object.values(unfit.days)) delete d.vo2;
 const ageText = (d) => plain(shows(d, { tab: 'score', how: 'age' }));
 check(ageText(sample()).includes('Pulse and steps count half') && !ageText(unfit).includes('Pulse and steps count half') && ageText(unfit).includes('Steps count half'), 'Body age explains how much the pulse counts, with and without cardio fitness');
 const nights = (...hours) => Object.fromEntries(hours.map((h, i) => [`2026-01-0${i + 1}`, { sleeps: h ? [{ start: 0, end: 1, asleep: h * 60, main: true }] : [] }]));
-check([13, 14, 17, 18, 24, 64, 65, '', undefined, 0].map((age) => sleepNeed(age) / 60).join() === '10,9,9,8,8,8,7.5,8,8,8', 'The sleep need is the middle of the recommended hours for each age');
-const debts = (...hours) => Object.values(sleepBalance(nights(...hours), 24)).map((b) => +(b.debt / 60).toFixed(2));
-check(String(debts(7, 8, 10)) === '1,1,0' && String(debts(4.5, 2, 9)) === '3.5,9.5,8.5' && String(debts(4, 4, 4).at(-1)) === '12' && String(debts(10, 7, 7)) === '0,0,0' && debts(...Array(9).fill(7)).at(-1) === 9 && Math.abs(sleepBalance(nights(2, 2, 8), 24)['2026-01-03'].share - 800 / 9.5) < 1e-9 && String(debts(7, 0, 7)) === '1,2' && sleepBalance(nights(7), 65)['2026-01-01'].debt === 30 && Math.abs(sleepBalance(nights(6, 8), 24)['2026-01-02'].share - 800 / 8.6) < 1e-9, 'Sleep debt grows with short nights and is paid back by long ones, and at most 1.5 h of it count for the score');
+check([13, 14, 17, 18, 40, 64, 65, '', undefined, 0].map((age) => sleepNeed(age) / 60).join() === '10,9,9,8,8,8,7.5,8,8,8', 'The sleep need is the middle of the recommended hours for each age');
+const debts = (...hours) => Object.values(sleepBalance(nights(...hours), 40)).map((b) => +(b.debt / 60).toFixed(2));
+check(String(debts(7, 8, 10)) === '1,1,0' && String(debts(4.5, 2, 9)) === '3.5,9.5,8.5' && String(debts(4, 4, 4).at(-1)) === '12' && String(debts(10, 7, 7)) === '0,0,0' && debts(...Array(9).fill(7)).at(-1) === 9 && Math.abs(sleepBalance(nights(2, 2, 8), 40)['2026-01-03'].share - 800 / 9.5) < 1e-9 && String(debts(7, 0, 7)) === '1,2' && sleepBalance(nights(7), 65)['2026-01-01'].debt === 30 && Math.abs(sleepBalance(nights(6, 8), 40)['2026-01-02'].share - 800 / 8.6) < 1e-9, 'Sleep debt grows with short nights and is paid back by long ones, and at most 1.5 h of it count for the score');
 const rested = sample();
 Object.values(rested.days).forEach((d, i) => d.sleeps.forEach((n) => { n.asleep = i % 9 < 4 ? 400 : 510; }));
-rested.age = '24';
-const owed = Object.values(sleepBalance(rested.days, 24)).at(-1).debt;
+rested.age = '40';
+const owed = Object.values(sleepBalance(rested.days, 40)).at(-1).debt;
 const cards = (data, view) => Object.fromEntries(shows(data, { tab: 'trends', ...view }).split('<section').map(plain).flatMap((t) => ['Day by day', 'Sleep debt'].filter((n) => t.includes(n)).map((n) => [n, t])));
 const [byDay, debtCard] = Object.values(cards(rested, { metric: 'sleep' }));
 check(/Average sleep \d\.\d h/.test(byDay) && !byDay.includes('The band is') && !byDay.includes('Sleep debt'), 'The sleep chart gives the average in plain words');
@@ -372,7 +372,7 @@ check(lists.every(({ rows, total }, i) => rows.length === Math.min(12 + i, 14) &
 check(JSON.stringify(listed({})) === JSON.stringify(lists.at(-1)) && !shows(rested).includes('class="nights"') && !shows(rested, { tab: 'trends' }).includes('class="nights"'), 'The nights open on Today as well, and are closed at first');
 const ageless = { ...rested, age: '' };
 const how = plain(shows(rested, { tab: 'score', how: 'debt' }));
-check(debtCard.includes('At 24, you need 8 h a night') && plain(shows(rested)).includes('At 24, you need 8 h a night') && cards(ageless)['Sleep debt'].includes('Adults need 8 h a night') && cards(ageless)['Sleep debt'].includes('add your age') && how.includes('7 to 9 h at 24') && /14 × 8h − \d+h( \d+m)? = \d+h( \d+m)?/.test(how) && cards({ ...rested, age: '70' })['Sleep debt'].includes('At 70, you need 7.5 h'), 'Sleep debt says what is needed at the age entered');
+check(debtCard.includes('At 40, you need 8 h a night') && plain(shows(rested)).includes('At 40, you need 8 h a night') && cards(ageless)['Sleep debt'].includes('Adults need 8 h a night') && cards(ageless)['Sleep debt'].includes('add your age') && how.includes('7 to 9 h at 40') && /14 × 8h − \d+h( \d+m)? = \d+h( \d+m)?/.test(how) && cards({ ...rested, age: '70' })['Sleep debt'].includes('At 70, you need 7.5 h'), 'Sleep debt says what is needed at the age entered');
 const tired = sample();
 for (const d of Object.values(tired.days)) for (const n of d.sleeps) n.asleep = 300;
 const awake = sample();
@@ -381,10 +381,10 @@ const missed = sample();
 missed.days[TODAY].sleeps = [];
 check(cards(tired)['Sleep debt'].includes('42.0 h') && !cards(awake)['Sleep debt'] && cards(missed)['Sleep debt'].includes('No sleep reading') && plain(shows(rested)).includes('Sleep debt'), 'Sleep debt shows every hour owed, and says when there is no reading');
 const { ageOn } = await import('../../web/personal.mjs');
-check([['2002-12-27', 24], ['2002-12-28', 23], ['2002-01-01', 24], ['2004-02-29', 22], ['2026-12-28', null], ['1900-01-01', null], ['', null], [undefined, null], ['27.12.2002', null]].every(([born, age]) => ageOn(born, '2026-12-27') === age)
-  && ageOn('2004-02-29', '2027-02-28') === 22 && ageOn('2004-02-29', '2027-03-01') === 23, 'The age follows from the birthday, and changes on the day');
+check([['1986-12-27', 40], ['1986-12-28', 39], ['1986-01-01', 40], ['1988-02-29', 38], ['2026-12-28', null], ['1900-01-01', null], ['', null], [undefined, null], ['27.12.1986', null]].every(([born, age]) => ageOn(born, '2026-12-27') === age)
+  && ageOn('1988-02-29', '2027-02-28') === 38 && ageOn('1988-02-29', '2027-03-01') === 39, 'The age follows from the birthday, and changes on the day');
 const fields = (birthday, data = {}) => shows({ ...sample(), birthday, ...data }, { tab: 'score', row: 'about' });
-check(/id="age"[^>]*readonly/.test(fields('2002-03-04')) && fields('2002-03-04').includes('value="2002-03-04"') && !/id="age"[^>]*readonly/.test(fields('')) && !fields('').includes('undefined')
+check(/id="age"[^>]*readonly/.test(fields('1986-03-04')) && fields('1986-03-04').includes('value="1986-03-04"') && !/id="age"[^>]*readonly/.test(fields('')) && !fields('').includes('undefined')
   && fields('').indexOf('id="birthday"') > fields('').indexOf('id="age"') && shows({ ...sample(), age: '' }, { tab: 'body' }).includes('id="body-birthday"'), 'The birthday is below the age, which it then decides');
 const inSample = shows(sample(), { tab: 'score', row: 'about' }, { demo: true });
 const ownPage = shows(sample(), { tab: 'score' });
@@ -393,7 +393,7 @@ check(inSample.includes('id="birthday"') && !/data-row="(google|widget|data)"|da
 const calm = glow(20);
 check(String(glow(35)) === String(calm) && calm[0].includes('#93ad62 100%') && glow(85)[0].includes('#b9655c 100%') && glow(100)[0] === glow(85)[0] && String(glow(null)) === String(glow(50)) && glow(50)[0].includes(' 0%'), 'The background goes from green over neutral to a soft red');
 const felt = (view) => mood(screen(rested, view));
-const day = analyze(rested.days, sleepPerformance(rested.days, 24))[TODAY];
+const day = analyze(rested.days, sleepPerformance(rested.days, 40))[TODAY];
 const of = (signal) => day.night.components.find((c) => c.signal === signal).score;
 check(['hrv', 'rhr', 'sleep'].every((metric) => felt({ tab: 'trends', metric }) === of(metric)) && ['sleep', 'resp', 'hrv', 'temp'].every((organ) => felt({ organ }) === of(organ))
   && felt({ organ: 'heart' }) === Math.max(of('hrv'), of('rhr')) && felt({ tab: 'trends', metric: 'hrv', pick: addDays(TODAY, -1) }) !== of('hrv') && felt({ tab: 'body' }) < 50 && mood(screen({ ...sample(), days: {} }, { organ: 'hrv' })) == null, 'The background follows the reading that is open');
