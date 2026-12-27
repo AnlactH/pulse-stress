@@ -27,6 +27,8 @@ const list = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} an
 const soft = (s) => `<span class="soft-ink">${s}</span>`;
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const isUsual = (score) => levelOf(score) === 'usual';
+const isGood = (score) => levelOf(score) === 'low';
+const isBad = (score) => !isUsual(score) && !isGood(score);
 
 // MARK: Building blocks
 
@@ -52,7 +54,7 @@ function folds(name, open, rows) {
 
 // MARK: Reading the data
 
-/** The night signals in the order of the body, from head to skin. */
+/** The night signals in the order of the body, from head to skin. `high` explains a high stress score, `low` a low one. */
 export const NIGHT = [
   { key: 'sleep', name: 'Sleep', organ: 'brain', unit: ' h', digits: 1, bad: 'short sleep' },
   { key: 'resp', name: 'Breathing', organ: 'lungs', unit: ' a min', digits: 1, bad: 'fast breathing', high: 'Faster than usual can mean strain or a cold coming on.', low: 'Slow and steady.' },
@@ -96,15 +98,15 @@ function summary(s, key) {
   const out = [];
   if (day.daytime.windows.length) {
     const hours = byHour(day);
-    const peaks = hours.map((v, h) => [h, v]).filter(([h, v]) => v >= 65 && !(hours[h - 1] >= v) && !(hours[h + 1] > v))
+    const peaks = hours.map((v, h) => [h, v]).filter(([h, v]) => isBad(v ?? 0) && !(hours[h - 1] >= v) && !(hours[h + 1] > v))
       .sort((a, b) => b[1] - a[1]).slice(0, 2).sort((a, b) => a[0] - b[0]).map(([h]) => hour(h + FIRST));
     out.push(peaks.length ? `It peaked around ${list(peaks)}.` : `No high stretches${key === today() ? ' so far' : ''}.`);
   }
   if (day.night.score != null) {
     const night = key === today() ? 'Last night' : 'The night before';
-    const bad = day.night.components.filter((c) => c.score >= 65).sort((a, b) => b.score * SIGNALS[b.signal].weight - a.score * SIGNALS[a.signal].weight).slice(0, 2)
+    const bad = day.night.components.filter((c) => isBad(c.score)).sort((a, b) => b.score * SIGNALS[b.signal].weight - a.score * SIGNALS[a.signal].weight).slice(0, 2)
       .map((c) => NIGHT.find((n) => n.key === c.signal).bad);
-    out.push(bad.length ? `${night} brought ${list(bad)}.` : day.night.score < 35 ? `You recovered well ${key === today() ? 'last night' : 'the night before'}.` : `${night} was about your usual.`);
+    out.push(bad.length ? `${night} brought ${list(bad)}.` : isGood(day.night.score) ? `You recovered well ${key === today() ? 'last night' : 'the night before'}.` : `${night} was about your usual.`);
   }
   if (day.daytime.score == null) out.push(reason(day));
   return out.join(' ');
@@ -216,15 +218,15 @@ function tellNight(s, all) {
   const scored = NIGHT.filter((n) => all[n.key].score != null);
   if (!pick) {
     if (!scored.length) return soft('After 5 nights, these are compared with your usual.');
-    const bad = scored.filter((n) => all[n.key].score >= 65).map((n) => n.name).map((name, i) => (i && name !== 'HRV' ? name.toLowerCase() : name));
+    const bad = scored.filter((n) => isBad(all[n.key].score)).map((n) => n.name).map((name, i) => (i && name !== 'HRV' ? name.toLowerCase() : name));
     return `${bad.length ? `${list(bad)} ${bad.length > 1 ? 'were' : 'was'} worse than your usual.` : 'Nothing was worse than your usual.'} ${soft('Tap the body or a reading to see why.')}`;
   }
   if (pick === 'heart') {
     const [hrv, rhr] = [NIGHT[2], NIGHT[3]].map((n) => [n, all[n.key]]);
     if (hrv[1].score != null && rhr[1].score != null) {
       const say = ([n, r]) => away(n, r) ?? 'about your usual';
-      const bad = [hrv, rhr].filter(([, r]) => r.score >= 65).length;
-      const good = [hrv, rhr].some(([, r]) => r.score < 35);
+      const bad = [hrv, rhr].filter(([, r]) => isBad(r.score)).length;
+      const good = [hrv, rhr].some(([, r]) => isGood(r.score));
       return `HRV was ${say(hrv)}, resting pulse ${say(rhr)}. ${soft(bad > 1 ? 'Both point to strain or short recovery.' : bad ? 'One of the two points to strain.' : good ? 'Your heart recovered well.' : 'A normal night for your heart.')}`;
     }
   }
@@ -235,7 +237,7 @@ function tellNight(s, all) {
   const tinted = (text) => `<span${isUsual(r.score) ? '' : ` style="color:${color(r.score)}"`}>${text}</span>`;
   if (n.key === 'sleep') return `${tinted(`You got ${Math.round(r.part.value)}% of the sleep you needed.`)} ${soft(`Your usual is ${Math.round(r.part.typical)}%. Earlier short nights raise what you need.`)}`;
   const off = away(n, r);
-  return off ? `${tinted(`${off} ${r.usual.toFixed(n.digits)}${n.unit}.`)} ${soft(r.score >= 65 ? n.high : n.low)}` : `${n.name} is in your usual range, around ${r.usual.toFixed(n.digits)}${n.unit}.`;
+  return off ? `${tinted(`${off} ${r.usual.toFixed(n.digits)}${n.unit}.`)} ${soft(isBad(r.score) ? n.high : n.low)}` : `${n.name} is in your usual range, around ${r.usual.toFixed(n.digits)}${n.unit}.`;
 }
 
 function todayScreen(s) {
@@ -391,6 +393,14 @@ const MEANING = {
   temp: 'While asleep. Warmer than usual points to illness or a hot room.',
 };
 const percent = (v) => `${Math.round(v * 100)}%`;
+/** Shares as whole percentages that add up to 100. */
+function percents(shares) {
+  const exact = Object.entries(shares).map(([k, v]) => [k, +(v * 100).toFixed(6)]);
+  const out = Object.fromEntries(exact.map(([k, v]) => [k, Math.floor(v)]));
+  const left = 100 - Object.values(out).reduce((a, v) => a + v, 0);
+  exact.sort((a, b) => (b[1] % 1) - (a[1] % 1)).slice(0, left).forEach(([k]) => { out[k]++; });
+  return out;
+}
 const STANDARD = { day: 0.5, signals: Object.fromEntries(Object.entries(SIGNALS).map(([k, v]) => [k, v.weight])) };
 const shares = (mix) => ({ day: mix.day, ...Object.fromEntries(Object.entries(mix.signals).map(([k, v]) => [k, v * (1 - mix.day)])) });
 
@@ -418,17 +428,17 @@ function which(s) {
 }
 
 function weights(s) {
-  const own = s.learned.mix && shares(s.learned.mix);
-  const base = shares(STANDARD);
+  const own = s.learned.mix && percents(shares(s.learned.mix));
+  const base = percents(shares(STANDARD));
   const used = own && s.data.adjust ? own : base;
   const rows = Object.keys(NAMES).map((k) => {
-    const value = Math.round(used[k] * 100);
+    const value = used[k];
     const line = Array.from({ length: 100 }, (_, i) => [i * 3 + 1.5, 3]);
     return `<button class="weight" data-weight="${k}" aria-pressed="${s.ui.weight === k}"><span class="line"><span>${NAMES[k]}</span><span>${value}%</span></span><svg viewBox="0 0 300 6" aria-hidden="true">${dots(line.slice(0, value), s.ui.weight === k ? 'var(--pick)' : 'var(--usual)', 2.2)}${dots(line.slice(value), '#fff', 2.2, 0.16)}</svg></button>`;
   }).join('');
   const k = s.ui.weight;
-  const change = own ? Math.round(own[k] * 100) - Math.round(base[k] * 100) : 0;
-  const tell = !own ? MEANING[k] : `${percent(base[k])} in the standard formula, ${percent(own[k])} tuned to you. ${change > 0 ? 'It follows how you say you feel, so it counts for more.' : change < 0 ? 'It says less about how you feel, so it counts for less.' : 'Your check-ins have not changed it.'}`;
+  const change = own ? own[k] - base[k] : 0;
+  const tell = !own ? MEANING[k] : `${base[k]}% in the standard formula, ${own[k]}% tuned to you. ${change > 0 ? 'It follows how you say you feel, so it counts for more.' : change < 0 ? 'It says less about how you feel, so it counts for less.' : 'Your check-ins have not changed it.'}`;
   return card('list', 'What it counts', used === own ? 'Tuned to you' : 'Standard', `<div class="weights">${rows}</div><p class="soft tell" aria-live="polite">${NAMES[k]}: ${own ? tell : tell[0].toLowerCase() + tell.slice(1)}</p>`);
 }
 
@@ -438,7 +448,7 @@ function how(s) {
   const tuned = Boolean(s.learned.mix && s.data.adjust);
   const mix = tuned ? s.learned.mix : STANDARD;
   const [score, night, daytime] = [day?.score, day?.night.score, day?.daytime.score].map((v) => (v == null ? null : Math.round(v)));
-  const total = Math.round(mix.day * 100);
+  const total = percents(shares(mix)).day;
   const sum = night == null || daytime == null ? null : Math.round((total * daytime + (100 - total) * night) / 100);
   const right = (v) => v ?? '–';
   const nightNames = { hrv: 'HRV', rhr: 'resting pulse', sleep: 'sleep', resp: 'breathing', temp: 'skin' };
@@ -449,12 +459,12 @@ function how(s) {
   const rows = [
     ['score', 'Stress score', right(score), `${total}% × day ${daytime ?? ''} + ${100 - total}% × night ${night ?? ''}${sum == null ? '' : ` ${sum === score ? '=' : '≈'} ${score}`}`,
       `Under 35 is calm, 35 to 64 normal, 65 to 84 raised, 85 and up high.${score != null && sum == null ? ' While one of the two is missing, the other counts alone.' : ''}`],
-    ['reading', 'Each reading', '0 to 100', 'distance = (today − usual) ÷ usual swing<br>score = 100 ÷ (1 + e<sup>−1.1 × distance</sup>)', 'Your usual scores 50. One normal swing worse scores 75, two score 90. Nights compare with your last 30, days with your last 14.'],
+    ['reading', 'Each reading', '0 to 100', 'distance = (today − usual) ÷ usual swing<br>score = 100 ÷ (1 + e<sup>−1.1 × distance</sup>)', 'Your usual scores 50. One normal swing worse scores 75, two score 90. For HRV and sleep, lower is worse. Nights compare with your last 30, days with your last 14.'],
     ['day', 'Day score', right(daytime), 'pulse − your usual at that time', 'Measured every 15 minutes while you are awake and still. Walking, workouts and naps are left out.'],
-    ['night', 'Night score', right(night), Object.entries(mix.signals).map(([k, v]) => `${percent(v)} ${nightNames[k]}`).join(' + '), 'Low HRV, short sleep, a high pulse, fast breathing and warm skin raise it. Sleep need is 7&nbsp;h&nbsp;36&nbsp;min plus part of any sleep debt.'],
+    ['night', 'Night score', right(night), Object.entries(percents(mix.signals)).map(([k, v]) => `${v}% ${nightNames[k]}`).join(' + '), 'Low HRV, short sleep, a high pulse, fast breathing and warm skin raise it. Sleep need is 7&nbsp;h&nbsp;36&nbsp;min plus part of any sleep debt.'],
     ['tuning', 'Tuning', status === 'learning' ? `${have.checkIns} of ${NEED.checkIns}` : tuned ? 'On' : 'Off', 'new weight = standard + what check-ins show',
       `Readings that follow how you feel count more (Bayesian ridge regression). It needs ${NEED.checkIns} check-ins over ${NEED.days} days, and is only used if it beats the standard on days it has not seen.${status === 'personal' ? ` Of two moments, it picked the more stressful one ${percent(after)} of the time, the standard ${percent(was)}.` : ''}`],
-    ['age', 'Body age', age == null ? '–' : `About ${age}`, `years = 8 × log₂(risk)${age == null ? '' : `<br>${s.data.age} ${r.parts.filter((p) => !none(p.years)).map((p) => `${signed(p.years)} ${p.key}`).join(' ')}`}`, 'The risk of dying doubles about every 8 years of age, so large studies let habits be turned into years. Pulse and steps count half, because they overlap with fitness.'],
+    ['age', 'Body age', age == null ? '–' : `About ${age}`, `years = 8 × log₂(risk)${age == null ? '' : `<br>${s.data.age} ${r.parts.filter((p) => !none(p.years)).map((p) => `${signed(p.years)} ${p.key}`).join(' ')}`}`, `The risk of dying doubles about every 8 years of age, so large studies let habits be turned into years. ${r.parts?.some((p) => p.key === 'fitness') === false ? 'Steps count half, because active people also have a lower pulse.' : 'Pulse and steps count half, because they overlap with fitness.'}`],
   ].map(([id, title, value, formula, text]) => [id, title, value, `<p class="formula">${formula}</p><p class="soft">${text}</p>`]);
   return card('formula', 'How it works', '', folds('how', s.ui.how, rows));
 }

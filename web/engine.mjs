@@ -62,8 +62,11 @@ export const percentile = (v, p) => {
   return s[lo] * (1 - (pos - lo)) + s[hi] * (pos - lo);
 };
 export const scoreOf = (z) => 100 / (1 + Math.exp(-SLOPE * z));
-export const levelOf = (score) =>
-  score >= HIGH ? 'high' : score >= 65 ? 'raised' : score >= 35 ? 'usual' : 'low';
+/** Goes by the rounded score, so that the level always fits the number on the screen. */
+export const levelOf = (score) => {
+  const shown = Math.round(score);
+  return shown >= HIGH ? 'high' : shown >= 65 ? 'raised' : shown >= 35 ? 'usual' : 'low';
+};
 
 // MARK: Raw samples, all as [milliseconds, value]
 

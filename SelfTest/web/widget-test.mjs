@@ -3,6 +3,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { widgetSource } from '../../widget/build.mjs';
 import { fakeHealth } from './fake-health.mjs';
+import { analyze, dayKey } from '../../web/engine.mjs';
+import { sync } from '../../web/sync.mjs';
 
 let failures = 0;
 const check = (ok, name) => { console.log(`${ok ? '✓' : '✗'} ${name}`); if (!ok) failures++; };
@@ -161,6 +163,10 @@ r = await run({ family: 'medium' });
 check(r.widget.url === 'scriptable:///run/Stress%20Widget?show=1' && r.widget.refreshAfterDate > new Date(), 'Tapping opens the script, and iOS is asked to refresh');
 
 const score = small.match(/\d+/)[0];
+const own = {}; // the web tracker, loading the same data by itself
+await sync(own, 208 - 0.7 * 30, () => {}, { token: () => 'T', wait: async () => {}, fetch: async (url) => { const { status, body } = fakeHealth(url); return { ok: status === 200, status, json: async () => body, headers: { get: () => null } }; } });
+const theirs = Math.round(analyze(own)[dayKey(Date.now())].score);
+check(String(theirs) === score, `Tracker and widget give the same score (${theirs} and ${score})`);
 keychain.set('stress-widget.access', JSON.stringify({ value: 'A1', expires: Date.now() - 1 }));
 check((await words('small')).includes(score) && calls[0].body?.includes('grant_type=refresh_token') && calls.at(-1).auth === 'Bearer A2', 'An expired sign-in renews itself');
 google.online = false;

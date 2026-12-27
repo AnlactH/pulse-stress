@@ -1,6 +1,6 @@
 // Same scenarios as the "Stress engine" section of the Swift self-tests, plus
 // a sync against a fake Google Health API. Run: node SelfTest/web/test.mjs
-import { addDays, agreement, analyze, dayKey, dayStart, heartMinutes, measuredAt, restWindows } from '../../web/engine.mjs';
+import { addDays, agreement, analyze, dayKey, dayStart, heartMinutes, levelOf, measuredAt, restWindows } from '../../web/engine.mjs';
 import { AGE_DAYS, NEED, bodyAge, learnMix, typicalFitness } from '../../web/personal.mjs';
 import { fakeHealth } from './fake-health.mjs';
 
@@ -330,6 +330,26 @@ check(/Stress was .+ your normal/.test(plain(shows(tuesday, { picked: addDays(TO
 check(plain(shows({ ...sample(), days: only(sample().days, 4) })).includes('Learning your normal'), 'The first days say that the normal is being learned');
 const now = Date.now();
 check(plain(shows({ ...sample(), checkIns: [{ t: now, level: 4, score: null }] }, { sheet: true, saved: now })).includes('Saved as tense'), 'A check-in is confirmed');
+// What the page says has to be what the formulas do.
+check(Array.from({ length: 1001 }, (_, i) => i / 10).every((v) => levelOf(v) === levelOf(Math.round(v))), 'The level always fits the number shown');
+const sums = [true, false].map((adjust) => {
+  const text = plain(shows({ ...sample(), adjust }, { tab: 'score', how: 'night' }));
+  const read = (from, to, count) => [...text.split(from)[1].split(to)[0].matchAll(/(\d+)%/g)].slice(0, count).reduce((a, m) => a + Number(m[1]), 0);
+  return [read('What it counts', 'How it works', 6), read('Night score', 'Tuning', 5)];
+}).flat();
+check(sums.every((v) => v === 100), `The weights shown add up to 100% (${sums.join(', ')})`);
+const unfit = sample();
+for (const d of Object.values(unfit.days)) delete d.vo2;
+const ageText = (d) => plain(shows(d, { tab: 'score', how: 'age' }));
+check(ageText(sample()).includes('Pulse and steps count half') && !ageText(unfit).includes('Pulse and steps count half') && ageText(unfit).includes('Steps count half'), 'Body age explains how much the pulse counts, with and without cardio fitness');
+const worse = [['hrv', 0.8], ['rhr', 1.1], ['resp', 1.1], ['temp', 1.05]].every(([signal, factor]) => {
+  const [a, b] = [sample(), sample()];
+  b.days[TODAY][signal] *= factor;
+  return analyze(b.days)[TODAY].score > analyze(a.days)[TODAY].score;
+});
+const slept = sample();
+slept.days[TODAY].sleeps[0].asleep -= 90;
+check(worse && analyze(slept.days)[TODAY].score > analyze(sample().days)[TODAY].score, 'Lower HRV, less sleep, and a higher pulse, breathing rate or temperature each raise the score');
 const tag = '<img src=x>';
 check(![shows({ ...sample(), clientId: tag, age: tag }, { tab: 'score', row: 'google' }, { note: tag, busy: tag }), welcome(screen({ ...sample(), clientId: tag }, {}, { note: tag }))].join().includes(tag), 'Text from outside is never read as HTML');
 setSecret('id', 'hidden-value');
