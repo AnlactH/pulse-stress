@@ -1,5 +1,5 @@
-// Stress widget for Scriptable. widget/build.mjs puts web/engine.mjs and
-// web/sync.mjs in front of this file and writes web/stress-widget.txt.
+// Stress widget for Scriptable. widget/build.mjs puts web/engine.mjs, web/sync.mjs
+// and web/figure.mjs in front of this file and writes web/stress-widget.txt.
 //
 // Everything stays on this phone: the Google sign-in in the iOS Keychain, the
 // scores in Scriptable's own folder. Requests only go to Google.
@@ -176,21 +176,43 @@ function takeMix(sent) {
 
 // MARK: Drawing
 
-const shade = (light, dark) => Color.dynamic(new Color(light), new Color(dark));
-const INK = shade('#1c1f23', '#eceae5');
-const SOFT = shade('#61676e', '#a2a8ae');
-const TEXT = { low: shade('#2b6d97', '#6aaedb'), usual: INK, raised: shade('#94600a', '#e5a642'), high: shade('#b83a27', '#ec7460') };
-const BAR = { low: new Color('#4b98c9'), usual: new Color('#8a9a94'), raised: new Color('#d9962b'), high: new Color('#d4513c') };
-const VERDICT = { low: 'Below normal', usual: 'About normal', raised: 'Above normal', high: 'Far above normal' };
-const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const INK = new Color('#ffffff');
+const SOFT = new Color('#beb5ab');
+const LEVEL = { low: '#a8f04a', usual: '#d8cdc1', raised: '#ff9a3d', high: '#f2392b' };
+const GLOW = { low: '#43571f', usual: '#6b4720', raised: '#99501c', high: '#94290f' };
+const VERDICT = { low: 'Below your normal', usual: 'About your normal', raised: 'Above your normal', high: 'Far above your normal' };
+const SIGNAL_ROWS = [['sleep', 'Sleep', 'h', 1], ['resp', 'Breathing', 'a min', 1], ['hrv', 'HRV', 'ms', 0], ['rhr', 'Resting pulse', 'bpm', 0], ['temp', 'Skin', '°C', 1]];
+const time = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const tint = (score) => (score == null || levelOf(score) === 'usual' ? null : LEVEL[levelOf(score)]);
 
-function text(parent, value, font, color = INK, lines = 1) {
+/** Points for the content, by the width of the iPhone. Never more than it has. */
+function sizes() {
+  const screen = Device.screenSize();
+  const phone = Math.min(screen.width, screen.height);
+  const [small, wide, high] = [[428, 170, 364, 382], [414, 157, 348, 357], [390, 158, 338, 354], [375, 148, 321, 324], [0, 141, 292, 311]].find(([from]) => phone >= from).slice(1);
+  const edge = small < 157 ? 14 : 16;
+  return { edge, small: small - 2 * edge, wide: wide - 2 * edge, high: high - 2 * edge };
+}
+
+function text(parent, value, size, color = INK, lines = 1, style = 'systemFont') {
   const t = parent.addText(String(value));
-  t.font = font;
+  t.font = Font[style](size);
   t.textColor = color;
   t.lineLimit = lines;
   t.minimumScaleFactor = 0.7;
   return t;
+}
+
+function row(parent, spacing = 0) {
+  const s = parent.addStack();
+  s.spacing = spacing;
+  return s;
+}
+function column(parent, width, height, spacing = 0) {
+  const s = row(parent, spacing);
+  s.layoutVertically();
+  s.size = new Size(width, height);
+  return s;
 }
 
 /** What to show today. */
@@ -198,125 +220,201 @@ function summary() {
   const today = dayKey(Date.now());
   const result = analyze(data.days, undefined, data.mix)[today];
   const until = data.cache[today]?.heart.at(-1)?.[0];
-  const base = { result, until, parts: '' };
+  const base = { today, result, until };
   if (!data.connected) return { ...base, title: 'Tap to sign in', hint: 'Google sign-in needed' };
   if (result?.score == null) {
     const days = result?.daytime.status === 'calibrating' ? result.daytime.days : null;
     return { ...base, title: 'No score yet', hint: days == null ? 'Waiting for data from your Fitbit' : `Learning your normal: ${days} of 5 days` };
   }
   const level = levelOf(result.score);
-  return {
-    ...base,
-    level,
-    score: Math.round(result.score),
-    title: VERDICT[level],
-    parts: [result.night.score != null && `Night ${Math.round(result.night.score)}`, result.daytime.score != null && `Day ${Math.round(result.daytime.score)}`].filter(Boolean).join('  '),
-  };
+  return { ...base, level, score: Math.round(result.score), title: VERDICT[level] };
 }
 
-function chart(result, width, height) {
+function picture(width, height, paint) {
   const draw = new DrawContext();
   draw.size = new Size(width, height);
   draw.opaque = false;
   draw.respectScreenScale = true;
-  const from = dayStart(dayKey(Date.now())) + 6 * 60 * MINUTE;
-  const slot = width / 72; // quarter hours from 6:00 to midnight
-  for (const w of result?.daytime.windows ?? []) {
-    const x = ((w.start - from) / WINDOW) * slot;
-    if (x < 0) continue;
-    const h = Math.max(3, (w.score / 100) * height);
-    draw.setFillColor(BAR[levelOf(w.score)]);
-    draw.fillRect(new Rect(x, height - h, slot * 0.8, h));
-  }
-  draw.setFillColor(new Color('#8a9a94', 0.7));
-  for (let x = 0; x < width; x += 6) draw.fillRect(new Rect(x, height / 2, 3, 1));
+  const colors = {};
+  paint(draw, (x, y, size, hex, alpha = 1) => {
+    draw.setFillColor(colors[hex + alpha] ??= new Color(hex, alpha));
+    draw.fillEllipse(new Rect(x - size / 2, y - size / 2, size, size));
+  });
   return draw.getImage();
 }
 
-function headline(parent, s) {
-  text(parent, 'Stress', Font.semiboldSystemFont(13), SOFT);
-  parent.addSpacer();
-  if (s.score != null) text(parent, s.score, Font.boldRoundedSystemFont(40), TEXT[s.level]);
-  text(parent, s.title, Font.semiboldSystemFont(14));
-  if (s.hint) text(parent, s.hint, Font.systemFont(12), SOFT, 3);
-  if (s.parts) text(parent, s.parts, Font.systemFont(12), SOFT);
-  parent.addSpacer();
-  if (s.until) text(parent, `As of ${clock(s.until)}`, Font.systemFont(11), SOFT);
+function addPicture(parent, image, width, height) {
+  const p = parent.addImage(image);
+  p.imageSize = new Size(width, height);
+  return p;
 }
 
-function timeline(parent, s, width, height) {
-  const image = parent.addImage(chart(s.result, width, height));
-  image.imageSize = new Size(width, height);
-  parent.addSpacer(3);
-  const hours = parent.addStack();
+/** The day in dots: one column for every `join` quarter hours from 6:00 to midnight. */
+function addMatrix(parent, s, width, rows, join, plain) {
+  const count = 72 / join;
+  const pitch = width / count;
+  const height = Math.ceil(rows * pitch);
+  const scores = Array(72).fill(null);
+  for (const w of s.result?.daytime.windows ?? []) if (w.slot >= 24) scores[w.slot - 24] = w.score;
+  return addPicture(parent, picture(width, height, (_, dot) => {
+    for (let i = 0; i < count; i++) {
+      const known = scores.slice(i * join, (i + 1) * join).filter((v) => v != null);
+      const [x, ground] = [(i + 0.5) * pitch, (rows - 0.5) * pitch];
+      if (!known.length) { dot(x, ground, pitch * 0.4, plain ?? '#857b71', plain ? 0.5 : 0.7); continue; }
+      const level = levelOf(mean(known));
+      const tall = Math.min(rows, Math.max(1, Math.round((mean(known) / 100) * rows)));
+      for (let r = 0; r < tall; r++) dot(x, ground - r * pitch, pitch * (plain ? 0.72 : 0.62), plain ?? LEVEL[level], !plain && level === 'usual' ? 0.62 : 1);
+    }
+  }), width, height);
+}
+
+const BODY = 110; // the dotted body down to the hips
+/** The body with last night's readings as light. */
+function addBody(parent, scores, scale) {
+  const heart = [scores.hrv, scores.rhr].filter((v) => v != null);
+  const light = {
+    brain: scores.sleep == null ? null : LEVEL[levelOf(scores.sleep)],
+    lungs: scores.resp == null ? null : LEVEL[levelOf(scores.resp)],
+    heart: heart.length ? LEVEL[levelOf(Math.max(...heart))] : null,
+    skin: tint(scores.temp),
+  };
+  const [width, height] = [Math.round(68 * scale), Math.round(BODY * scale)];
+  return addPicture(parent, picture(width, height, (_, dot) => {
+    for (const [part, levels] of Object.entries(figureDots(BODY))) {
+      const organ = ['brain', 'lungs', 'heart'].includes(part);
+      for (const [level, points] of Object.entries(levels)) {
+        const size = PITCH * (organ ? 0.8 : 0.42 + 0.07 * level) * scale;
+        const shown = organ ? (light[part] ? 1 : 0.5) : light[part] ? 0.95 : [0.13, 0.22, 0.34, 0.48, 0.64, 0.85][level];
+        for (const [x, y] of points) {
+          const fade = organ ? 1 : Math.min(1, (BODY - y) / (BODY * 0.28)); // soft end at the hips
+          dot((x + 34) * scale, y * scale, size, light[part] ?? '#e6d9cb', Math.ceil(shown * fade * 20) / 20);
+        }
+      }
+    }
+  }), width, height);
+}
+
+function drawSmall(w, s, size) {
+  const top = row(w);
+  if (s.score != null) text(top, s.score, s.score > 99 ? 36 : 44);
+  else text(top, 'Stress', 13, SOFT);
+  top.addSpacer();
+  if (s.score != null) {
+    const side = top.addStack();
+    side.layoutVertically();
+    side.setPadding(5, 0, 0, 0);
+    text(side, 'Stress', 13, SOFT);
+    if (s.until) text(side, time(s.until), 11, SOFT);
+  }
+  w.addSpacer();
+  text(w, s.title, s.score == null ? 15 : 13);
+  if (s.hint) { w.addSpacer(3); text(w, s.hint, 12, SOFT, 3); w.addSpacer(); return; }
+  w.addSpacer();
+  addMatrix(w, s, size.small, 11, 2);
+}
+
+function drawMedium(w, s, size) {
+  const all = row(w, 14);
+  const left = column(all, 98, size.small);
+  text(left, 'Stress', 13, SOFT);
+  left.addSpacer();
+  if (s.score != null) text(left, s.score, 44);
+  text(left, s.title, 13, INK, 2);
+  if (s.hint) text(left, s.hint, 12, SOFT, 3);
+  left.addSpacer();
+  if (s.until) text(left, `As of ${time(s.until)}`, 11, SOFT);
+  const width = size.wide - 112;
+  const right = column(all, width, size.small);
+  right.addSpacer();
+  addMatrix(right, s, width, 26, 1);
+  right.addSpacer(5);
+  const hours = row(right);
   hours.size = new Size(width, 13);
   [6, 12, 18, 24].forEach((h, i) => {
     if (i) hours.addSpacer();
-    text(hours, new Date(dayStart(dayKey(Date.now())) + h * 60 * MINUTE).toLocaleTimeString([], { hour: 'numeric' }), Font.systemFont(10), SOFT);
+    text(hours, new Date(dayStart(s.today) + h * 60 * MINUTE).toLocaleTimeString([], { hour: 'numeric' }), 10, SOFT);
   });
-  parent.addSpacer(5);
   const last = s.result?.daytime.episodes.at(-1);
-  text(parent, last ? `High ${clock(last.start)} to ${clock(last.end)}` : 'No long high stretches', Font.systemFont(12), SOFT);
+  if (last) { right.addSpacer(4); text(right, `High ${time(last.start)} to ${time(last.end)}`, 11, SOFT); }
+  right.addSpacer();
 }
 
-function nightRows(parent, s) {
-  const rows = {
-    hrv: ['Heart rate variability', (v) => `${Math.round(v)} ms`],
-    rhr: ['Resting heart rate', (v) => `${Math.round(v)} bpm`],
-    sleep: ['Sleep vs need', (v) => `${Math.round(v)}%`],
-    resp: ['Breaths per minute', (v) => v.toFixed(1)],
-    temp: ['Skin temperature', (v) => (Device.locale() === 'en_US' ? `${(v * 1.8 + 32).toFixed(1)} °F` : `${v.toFixed(1)} °C`)],
-  };
-  const parts = s.result?.night.components ?? [];
-  if (!parts.length) return;
-  text(parent, 'Last night, with your usual', Font.semiboldSystemFont(13), SOFT);
-  for (const c of parts) {
-    const [name, format] = rows[c.signal];
-    parent.addSpacer(7);
-    const row = parent.addStack();
-    row.centerAlignContent();
-    text(row, name, Font.systemFont(14));
-    row.addSpacer();
-    text(row, format(c.value), Font.semiboldSystemFont(14), TEXT[levelOf(c.score)]);
-    row.addSpacer(8);
-    text(row, format(c.typical), Font.systemFont(12), SOFT);
-  }
+function drawLarge(w, s, size) {
+  const night = SIGNAL_ROWS.map(([signal]) => nightReading(data.days, s.today, signal, s.result?.night.components));
+  const known = night.some((n) => n.value != null);
+  const compared = night.some((n) => n.usual != null);
+  const top = row(w, 14);
+  top.centerAlignContent();
+  if (s.score != null) text(top, s.score, 46);
+  const words = top.addStack();
+  words.layoutVertically();
+  words.spacing = 1;
+  text(words, s.score == null ? s.title : `Stress is ${s.title.toLowerCase()}`, 14);
+  if (s.hint) text(words, s.hint, 12, SOFT, 2);
+  if (s.until) text(words, `As of ${time(s.until)}`, 12, SOFT);
+  if (known) text(words, compared ? 'Last night, with your usual' : 'Last night', 12, SOFT);
+  w.addSpacer();
+  if (!known) { addMatrix(w, s, size.wide, 26, 1); w.addSpacer(); return; }
+  const line = Math.min(50, Math.floor((size.high - 66) / 5));
+  const scale = (5 * line) / BODY;
+  const below = row(w, 8);
+  addBody(below, Object.fromEntries(SIGNAL_ROWS.map(([signal], i) => [signal, night[i].score])), scale);
+  const width = size.wide - Math.round(68 * scale) - 8;
+  const rows = column(below, width, 5 * line);
+  SIGNAL_ROWS.forEach(([, name, unit, digits], i) => {
+    const { value, usual, score } = night[i];
+    if (i) { const rule = row(rows); rule.size = new Size(width, 1); rule.backgroundColor = new Color('#ffffff', 0.12); }
+    const one = column(rows, width, line - (i ? 1 : 0));
+    one.addSpacer();
+    const names = row(one);
+    text(names, name, 12, SOFT);
+    names.addSpacer();
+    if (usual != null) text(names, usual.toFixed(digits), 12, SOFT);
+    const values = row(one, 3);
+    values.bottomAlignContent();
+    const color = new Color(tint(score) ?? '#ffffff');
+    text(values, value == null ? '–' : value.toFixed(digits), 17, color);
+    if (value != null) text(values, unit, 12, color);
+    one.addSpacer();
+  });
+}
+
+/** Lock Screen: iOS picks the color and only uses the brightness. */
+function drawAccessory(w, family, s) {
+  if (family === 'accessoryRectangular') {
+    text(w, s.score == null ? s.title : `Stress ${s.score}, ${s.title.toLowerCase().replace('your ', '')}`, 13, INK, 1, 'semiboldSystemFont');
+    w.addSpacer(5);
+    if (s.score == null) text(w, s.hint, 12, INK, 2);
+    else addMatrix(w, s, 148, 8, 2, '#ffffff');
+  } else if (family === 'accessoryCircular') {
+    addPicture(w, picture(60, 60, (draw, dot) => {
+      const arc = (share, hex) => { for (let a = 0; a <= 270 * share; a += 2) { const at = ((135 + a) * Math.PI) / 180; dot(30 + 26 * Math.cos(at), 30 + 26 * Math.sin(at), 5, hex); } };
+      arc(1, '#404040');
+      if (s.score != null) arc(s.score / 100, '#ffffff');
+      draw.setFont(Font.mediumSystemFont(20));
+      draw.setTextColor(INK);
+      draw.setTextAlignedCenter();
+      draw.drawTextInRect(String(s.score ?? '–'), new Rect(0, 18, 60, 26));
+    }), 60, 60);
+  } else text(w, `Stress ${s.score ?? '–'}`, 14);
 }
 
 function build(family) {
   const s = summary();
+  const size = sizes();
   const w = new ListWidget();
   w.url = `${RUN}?show=1`;
   // A request, not a promise: iOS decides when widgets refresh.
   w.refreshAfterDate = new Date(Date.now() + 30 * MINUTE);
-  if (family.startsWith('accessory')) {
-    if (family === 'accessoryRectangular') {
-      text(w, `Stress ${s.score ?? ''}`.trim(), Font.boldSystemFont(16));
-      text(w, s.title, Font.systemFont(13), INK, 2);
-    } else if (family === 'accessoryCircular') {
-      w.addAccessoryWidgetBackground = true;
-      text(w, s.score ?? '–', Font.boldRoundedSystemFont(24)).centerAlignText();
-    } else text(w, `Stress ${s.score ?? '–'}`, Font.systemFont(14));
-    return w;
-  }
-  w.backgroundColor = shade('#ffffff', '#1f2226');
-  // Fits the smallest widgets as well (321 x 148 points on an iPhone SE).
-  w.setPadding(14, 14, 14, 14);
-  if (family === 'small') { headline(w, s); return w; }
-  const top = w.addStack();
-  const left = top.addStack();
-  left.layoutVertically();
-  left.size = new Size(108, 118);
-  top.addSpacer(10);
-  const right = top.addStack();
-  right.layoutVertically();
-  headline(left, s);
-  timeline(right, s, 170, 76);
-  if (family === 'large' || family === 'extraLarge') {
-    w.addSpacer(16);
-    nightRows(w, s);
-    w.addSpacer();
-  }
+  if (family.startsWith('accessory')) { drawAccessory(w, family, s); return w; }
+  const glow = new LinearGradient();
+  glow.colors = [new Color(GLOW[s.level ?? 'usual']), new Color('#1a120c')];
+  glow.locations = [0, 0.62];
+  glow.startPoint = new Point(0.67, 0);
+  glow.endPoint = new Point(0.33, 1);
+  w.backgroundGradient = glow;
+  w.setPadding(size.edge, size.edge, size.edge, size.edge);
+  ({ small: drawSmall, medium: drawMedium }[family] ?? drawLarge)(w, s, size);
   return w;
 }
 

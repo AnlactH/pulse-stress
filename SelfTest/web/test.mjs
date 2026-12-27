@@ -274,5 +274,67 @@ await lasting({ access_token: 'A1', refresh_token: 'R1', expires_in: 3599, scope
 signOut();
 check(![...saved.values()].join().match(/hush|R1|A1/), 'Deleting everything removes the sign-in');
 
+// MARK: Screens
+{
+const { demoData } = await import('../../web/demo.mjs');
+const { mood, page, pin, welcome } = await import('../../web/screens.mjs');
+const TODAY = dayKey(Date.now());
+const VIEW = { tab: 'today', organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null, weight: 'hrv', how: null, row: null, sheet: false, saved: null };
+const scored = new Map(); // scoring takes longer than drawing, so do it once for each data set
+function score(data) {
+  const standard = analyze(data.days);
+  for (const c of data.checkIns) c.score = measuredAt(c.t, standard) ?? c.score;
+  const learned = learnMix(data.checkIns, standard);
+  scored.set(data, { standard, learned, tuned: learned.mix ? analyze(data.days, undefined, learned.mix) : standard });
+}
+function screen(data, view = {}, more = {}) {
+  if (!scored.has(data)) score(data);
+  const { standard, learned, tuned } = scored.get(data);
+  return { data, standard, tuned, learned, results: data.adjust ? tuned : standard, demo: false, busy: null, note: null, ...more, ui: { ...VIEW, picked: TODAY, ...view } };
+}
+let drawnScreens = 0;
+const wrong = [];
+/** Draws a screen and looks for holes in the text and open tags. */
+function shows(data, view, more) {
+  const s = screen(data, view, more);
+  const html = page(s) + pin(s, 30).svg + pin(s, 30).readout + mood(s);
+  drawnScreens++;
+  const at = html.search(/undefined|NaN|null|Infinity|\[object|°F/);
+  const hole = at < 0 ? null : html.slice(Math.max(0, at - 30), at + 20);
+  const tags = {};
+  for (const [, close, tag] of html.matchAll(/<(\/?)(section|div|button|svg|g|p|span|label|nav)\b/g)) tags[tag] = (tags[tag] ?? 0) + (close ? -1 : 1);
+  const open = Object.keys(tags).find((t) => tags[t]);
+  if (hole || open) wrong.push(`${JSON.stringify(view)}: ${hole ?? `<${open}>`}`);
+  return html;
+}
+const only = (days, n) => Object.fromEntries(Object.entries(days).sort().slice(-n));
+const sample = () => ({ ...demoData(), syncedAt: Date.now(), sentAt: Date.now() });
+const cases = [sample()];
+for (const n of [0, 1, 2, 5, 6, 7, 8, 20]) cases.push({ ...sample(), days: only(sample().days, n), checkIns: n > 6 ? sample().checkIns.slice(-n) : [], age: n % 2 ? '38' : '' });
+for (const gone of ['hrv', 'rhr', 'resp', 'temp', 'sleeps', 'rest', 'vo2', 'steps']) {
+  const d = sample();
+  for (const k of Object.keys(d.days)) delete d.days[k][gone];
+  cases.push(d);
+}
+cases.push({ ...sample(), days: { [TODAY]: { date: TODAY } } }, { ...sample(), age: '16' }, { ...sample(), age: '90', sex: 'male' }, { ...sample(), adjust: false });
+for (const d of cases) {
+  for (const back of [0, 1, 5, 24]) for (const organ of [null, 'heart', 'sleep', 'resp', 'hrv', 'rhr', 'temp']) shows(d, { picked: addDays(TODAY, -back), organ });
+  for (const metric of ['stress', 'hrv', 'rhr', 'sleep']) for (const range of [14, 30]) shows(d, { tab: 'trends', metric, range, pick: addDays(TODAY, -3), cell: [addDays(TODAY, -1), 9] });
+  for (const part of [null, 'sleep', 'fitness', 'pulse', 'steps']) shows(d, { tab: 'body', part });
+  for (const how of ['score', 'reading', 'day', 'night', 'tuning', 'age']) for (const row of ['google', 'about', 'widget', 'data']) shows(d, { tab: 'score', how, row, weight: how === 'day' ? 'day' : 'temp' });
+}
+check(wrong.length === 0, `${drawnScreens} screens drawn without holes${wrong.length ? `: ${wrong.slice(0, 5).join(' // ')}` : ''}`);
+const plain = (html) => html.replace(/<svg.*?<\/svg>/gs, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+const tuesday = sample();
+check(/Stress was .+ your normal/.test(plain(shows(tuesday, { picked: addDays(TODAY, -5) }))) && plain(shows(tuesday, { picked: addDays(TODAY, -5) })).includes('°C'), 'A day says how it was, with skin temperature in Celsius');
+check(plain(shows({ ...sample(), days: only(sample().days, 4) })).includes('Learning your normal'), 'The first days say that the normal is being learned');
+const now = Date.now();
+check(plain(shows({ ...sample(), checkIns: [{ t: now, level: 4, score: null }] }, { sheet: true, saved: now })).includes('Saved as tense'), 'A check-in is confirmed');
+const tag = '<img src=x>';
+check(![shows({ ...sample(), clientId: tag, age: tag }, { tab: 'score', row: 'google' }, { note: tag, busy: tag }), welcome(screen({ ...sample(), clientId: tag }, {}, { note: tag }))].join().includes(tag), 'Text from outside is never read as HTML');
+setSecret('id', 'hidden-value');
+check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row }).includes('hidden-value')), 'The client secret never appears on the page');
+}
+
 console.log(failures ? `\n${failures} FAILED` : '\nALL TESTS PASSED');
 process.exit(failures ? 1 : 0);

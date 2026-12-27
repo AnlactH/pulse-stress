@@ -1,0 +1,540 @@
+// The four screens and what surrounds them. Everything here only turns the state into
+// HTML, so it can be tested without a browser. Taps are handled in app.mjs.
+import { SIGNALS, addDays, agreement, dayKey, dayStart, levelOf, mean, measuredAt, nightReading, nightValue, percentile, sd } from './engine.mjs';
+import { awaitingCode, redirectURI, secret, staysSignedIn } from './health.mjs';
+import { AGE_DAYS, AGE_SETTLED, NEED, bodyAge } from './personal.mjs';
+import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, tip } from './draw.mjs';
+
+const HOUR = 3_600_000;
+export const FIRST = 6; // the day is shown from this hour to midnight
+export const COLUMNS = (24 - FIRST) * 4;
+export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+export const FEEL = ['Calm', 'Okay', 'So-so', 'Tense', 'Stressed'];
+const FEEL_COLOR = ['low', 'low', 'usual', 'raised', 'high'];
+const VERDICT = { low: 'below your normal', usual: 'about your normal', raised: 'above your normal', high: 'far above your normal' };
+
+// MARK: Words
+
+const today = () => dayKey(Date.now());
+const time = (d, style) => esc(d.toLocaleTimeString([], style).replace(/\s/g, '\u00a0')); // no line break before AM and PM
+export const clock = (t) => time(new Date(t), { hour: 'numeric', minute: '2-digit' });
+const hour = (h) => time(new Date(2026, 0, 1, h), { hour: 'numeric' });
+const date = (key, style) => esc(new Date(dayStart(key)).toLocaleDateString([], style));
+const LONG = { weekday: 'long', month: 'short', day: 'numeric' };
+const dayName = (key, style = LONG) => (key === today() ? 'Today' : date(key, style));
+export const daysAgo = (key) => Math.round((dayStart(today()) - dayStart(key)) / 86_400_000);
+const list = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0] ?? '');
+const soft = (s) => `<span class="soft-ink">${s}</span>`;
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const isUsual = (score) => levelOf(score) === 'usual';
+
+// MARK: Building blocks
+
+const card = (name, title, right, body) => `<section><div class="line"><h2><span class="badge">${icon(name)}</span>${title}</h2>${right ? `<span class="soft">${right}</span>` : ''}</div>${body}</section>`;
+const heading = (title, text) => `<div class="heading"><h1>${title}</h1><p>${text}</p></div>`;
+
+const before = {}; // what was chosen when the page was last drawn, for the animations
+/** A pill with one choice. items: [[value, label, chosen, title?], ...] */
+function pill(name, label, items, extra = '') {
+  const now = items.findIndex((x) => x[2]);
+  const from = before[name] ?? now;
+  before[name] = now;
+  return `<div class="pill ${extra}" role="group" aria-label="${label}" style="--n:${items.length};--i:${now};--from:${from}">${items
+    .map(([value, text, chosen, title]) => (value === 'check-in' ? text : `<button data-${name}="${value}" aria-pressed="${chosen}"${title ? ` aria-label="${title}"` : ''}>${text}</button>`)).join('')}</div>`;
+}
+
+/** Rows that open on tap, one at a time. rows: [[id, title, right, content], ...] */
+function folds(name, open, rows) {
+  const fresh = before[name] !== open; // fade in once, not each time the page is drawn
+  before[name] = open;
+  return `<div class="folds">${rows.map(([id, title, right, content]) => `<div><button data-${name}="${id}" aria-expanded="${open === id}"><span>${title}</span><span class="soft">${right}</span>${icon('down')}</button>${open === id ? `<div class="answer${fresh ? ' fresh' : ''}">${content}</div>` : ''}</div>`).join('')}</div>`;
+}
+
+// MARK: Reading the data
+
+/** The night signals in the order of the body, from head to skin. */
+export const NIGHT = [
+  { key: 'sleep', name: 'Sleep', organ: 'brain', unit: ' h', digits: 1, bad: 'short sleep' },
+  { key: 'resp', name: 'Breathing', organ: 'lungs', unit: ' a min', digits: 1, bad: 'fast breathing', high: 'Faster than usual can mean strain or a cold coming on.', low: 'Slow and steady.' },
+  { key: 'hrv', name: 'HRV', organ: 'heart', unit: ' ms', digits: 0, bad: 'low HRV', high: 'Heart rate variability is the change between beats. Lower than usual points to strain or short recovery.', low: 'Heart rate variability is the change between beats. Higher than usual points to good recovery.' },
+  { key: 'rhr', name: 'Resting pulse', organ: 'heart', unit: ' bpm', digits: 0, bad: 'a high resting pulse', high: 'Your heart worked harder than usual overnight.', low: 'Your heart had a restful night.' },
+  { key: 'temp', name: 'Skin', organ: 'skin', unit: ' °C', digits: 1, bad: 'warm skin', high: 'Warmer than usual. Illness or a hot room can do this.', low: 'Cooler than usual.' },
+];
+const reading = (s, key, signal) => nightReading(s.data.days, key, signal.key, s.results[key]?.night.components);
+
+/** Scores in quarter hours from 6:00 on, with gaps. */
+export function columns(day) {
+  const out = Array(COLUMNS).fill(null);
+  for (const w of day?.daytime.windows ?? []) if (w.slot >= FIRST * 4) out[w.slot - FIRST * 4] = w;
+  return out;
+}
+const byHour = (day) => {
+  const all = columns(day);
+  return Array.from({ length: COLUMNS / 4 }, (_, h) => { const v = all.slice(h * 4, h * 4 + 4).filter(Boolean); return v.length ? mean(v.map((w) => w.score)) : null; });
+};
+
+// MARK: Today
+
+function reason(day) {
+  if (!day) return 'No data for this day. Wear your Fitbit, open the Google Health app so it syncs, then sync here.';
+  const { status, days } = day.daytime;
+  if (status === 'calibrating') {
+    if (day.date !== today()) return 'There were too few earlier days for a score on this day.';
+    const left = 5 - days;
+    return `Your Fitbit is connected. The first score needs 5 earlier days and should come ${left === 1 ? 'tomorrow' : `in about ${left} days`}, if you keep wearing the band.`;
+  }
+  return {
+    tooLittleRest: 'The day score needs about two hours of sitting still.',
+    noHeartRate: 'No heart rate arrived for this day yet.',
+    noMovementData: 'There is no step data for this day, so walking can’t be told apart from stress.',
+  }[status] ?? '';
+}
+
+function summary(s, key) {
+  const day = s.results[key];
+  if (day?.score == null) return reason(day);
+  const out = [];
+  if (day.daytime.windows.length) {
+    const hours = byHour(day);
+    const peaks = hours.map((v, h) => [h, v]).filter(([h, v]) => v >= 65 && !(hours[h - 1] >= v) && !(hours[h + 1] > v))
+      .sort((a, b) => b[1] - a[1]).slice(0, 2).sort((a, b) => a[0] - b[0]).map(([h]) => hour(h + FIRST));
+    out.push(peaks.length ? `It peaked around ${list(peaks)}.` : `No high stretches${key === today() ? ' so far' : ''}.`);
+  }
+  if (day.night.score != null) {
+    const night = key === today() ? 'Last night' : 'The night before';
+    const bad = day.night.components.filter((c) => c.score >= 65).sort((a, b) => b.score * SIGNALS[b.signal].weight - a.score * SIGNALS[a.signal].weight).slice(0, 2)
+      .map((c) => NIGHT.find((n) => n.key === c.signal).bad);
+    out.push(bad.length ? `${night} brought ${list(bad)}.` : day.night.score < 35 ? `You recovered well ${key === today() ? 'last night' : 'the night before'}.` : `${night} was about your usual.`);
+  }
+  if (day.daytime.score == null) out.push(reason(day));
+  return out.join(' ');
+}
+
+function week(s) {
+  const last = Math.floor(daysAgo(s.ui.picked) / 7) * 7 + 6;
+  const width = 306 / 7;
+  const y = (score) => f1(79 - score * 0.7);
+  const cells = Array.from({ length: 7 }, (_, i) => {
+    const key = addDays(today(), i - last);
+    const score = s.results[key]?.score;
+    const on = key === s.ui.picked;
+    const x = f1((i + 0.5) * width);
+    return `${on ? `<rect x="${f1(i * width)}" y="0" width="${f1(width)}" height="126" rx="16" fill="#fff" fill-opacity=".12"/>` : ''}
+      <line x1="${x}" x2="${x}" y1="8" y2="82" stroke="#fff" stroke-opacity="${on ? 0.9 : 0.22}" stroke-dasharray="3 3"/>
+      ${score == null ? '' : `<circle cx="${x}" cy="${y(score)}" r="${on ? 6.5 : 5}" fill="${on ? 'var(--pick)' : isUsual(score) ? 'var(--even)' : color(score)}"/>`}
+      <text class="${on ? 'on' : ''}" x="${x}" y="101" text-anchor="middle">${dayName(key, { weekday: 'short' })}</text><text class="${on ? 'on' : ''}" x="${x}" y="117" text-anchor="middle">${date(key, { day: 'numeric' })}</text>
+      <rect class="hit" data-day="${key}" tabindex="0" role="button" aria-label="${dayName(key)}: ${score == null ? 'no score' : Math.round(score)}" x="${f1(i * width)}" y="0" width="${f1(width)}" height="126" rx="16"/>`;
+  }).join('');
+  return `<svg viewBox="0 0 306 126" role="group" aria-label="Score by day"><line x1="0" x2="306" y1="${y(50)}" y2="${y(50)}" stroke="#fff" stroke-opacity=".4" stroke-dasharray="2 4"/>${cells}</svg>`;
+}
+
+function scoreCard(s) {
+  const key = s.ui.picked;
+  const day = s.results[key];
+  const when = `<span class="when">${key === today() ? `Today, ${date(key, { month: 'short', day: 'numeric' })}` : date(key, LONG)}</span>`;
+  if (day?.score == null) {
+    const had = day?.daytime.status === 'calibrating' ? day.daytime.days : null;
+    return card('activity', 'Stress score', when, `${had == null ? '' : `<div class="line"><span class="mid">${had}${soft(' of 5 days')}</span></div><div class="steps" aria-hidden="true">${[0, 1, 2, 3, 4].map((i) => `<i class="${i < had ? 'done' : ''}"></i>`).join('')}</div>`}${week(s)}`);
+  }
+  const [night, daytime] = [day.night.score, day.daytime.score];
+  const parts = [night != null && `Night ${Math.round(night)}`, daytime != null && `Day ${Math.round(daytime)}`].filter(Boolean).join(' • ');
+  return card('activity', 'Stress score', when, `<div class="line end"><span><span class="big">${Math.round(day.score)}</span><span class="of"> /100</span></span><span class="soft right">${parts}<br>Your normal is 50</span></div>${week(s)}`);
+}
+
+const dayChart = (s) => {
+  const key = s.ui.picked;
+  const day = s.results[key];
+  if (!day?.daytime.windows.length) return '';
+  const checks = s.data.checkIns.filter((c) => dayKey(c.t) === key).map((c) => ((c.t - dayStart(key)) / HOUR - FIRST) * 17).filter((x) => x >= 0);
+  const labels = [[0, FIRST, 'start'], [102, 12, 'middle'], [204, 18, 'middle'], [306, 24, 'end']].map(([x, h, anchor]) => `<text x="${x}" y="147" text-anchor="${anchor}">${hour(h)}</text>`).join('');
+  const long = day.daytime.episodes.map((e) => `${clock(e.start)} to ${clock(e.end)}`);
+  return card('clock', 'Through the day', `<span class="key"><svg width="18" height="2" viewBox="0 0 18 2" aria-hidden="true"><line x2="18" y1="1" y2="1" stroke="#fff" stroke-opacity=".7" stroke-dasharray="2 4"/></svg>Your normal</span>`,
+    `<svg id="day" viewBox="0 0 306 148" tabindex="0" role="slider" aria-label="Time of day" aria-valuemin="0" aria-valuemax="${COLUMNS - 1}" aria-valuenow="0">
+      <g transform="translate(0 40)">${matrix(columns(day).map((w) => w?.score ?? null), 4.25, 20)}</g>
+      <line x1="0" x2="306" y1="82.5" y2="82.5" stroke="#fff" stroke-opacity=".5" stroke-dasharray="2 4"/>
+      ${checks.map((x) => `<circle cx="${f1(x)}" cy="131" r="3.4" fill="var(--pick)"/>`).join('')}${labels}<g id="pin"></g></svg>
+    <div class="line soft"><span id="readout" aria-live="polite">Slide across to see any time</span>${checks.length ? '<span class="key"><i class="spot"></i>Check-in</span>' : ''}</div>
+    ${long.length ? `<p>${soft('High for 45 minutes or more:')} ${list(long)}.</p>` : ''}`);
+};
+
+/** The line and label at one quarter hour of the day chart. */
+export function pin(s, column) {
+  const key = s.ui.picked;
+  const w = columns(s.results[key])[column];
+  const x = (column + 0.5) * 4.25;
+  const time = dayStart(key) + (FIRST + column / 4) * HOUR;
+  const [title, text] = w ? [`Stress ${Math.round(w.score)}`, `${clock(time)}, ${Math.round(w.bpm)} bpm`] : ['No reading', clock(time)];
+  return {
+    svg: `<line x1="${f1(x)}" x2="${f1(x)}" y1="4" y2="125" stroke="#fff" stroke-dasharray="3 3"/>${tip(x, 122, 306, title, text)}`,
+    readout: w ? 'Each column is 15 minutes' : time > Date.now() ? 'Still to come' : 'Moving, asleep or not worn',
+    spoken: `${title}, ${text}`,
+  };
+}
+
+function pulse(s) {
+  const rest = s.data.days[s.ui.picked]?.rest ?? [];
+  if (!rest.length) return '';
+  const now = s.ui.picked === today();
+  const bpm = now ? rest.at(-1).bpm : percentile(rest.map((w) => w.bpm), 0.5);
+  return `<section class="slim"><h2><span class="badge">${icon('heart')}</span><span>Pulse<br><small class="soft">${now ? `While still, ${clock(rest.at(-1).start)}` : 'Typical while still'}</small></span></h2><span class="mid">${Math.round(bpm)}<small class="soft"> bpm</small></span></section>`;
+}
+
+const ROW = 52;
+/** What to tap on the body: value, x, y, radius x, radius y. */
+const NIGHT_HITS = [['temp', 0, 64, 17, 42], ['temp', -27, 64, 8, 32], ['temp', 27, 64, 8, 32], ['sleep', 0, 9, 10, 13], ['resp', 0, 45, 14.5, 13], ['heart', 2.4, 50, 7.5, 9]];
+
+function lastNight(s) {
+  const key = s.ui.picked;
+  const all = Object.fromEntries(NIGHT.map((n) => [n.key, reading(s, key, n)]));
+  if (NIGHT.every((n) => all[n.key].value == null)) return '';
+  const chosen = s.ui.organ === 'heart' ? ['hrv', 'rhr'] : s.ui.organ ? [s.ui.organ] : [];
+  const heart = (chosen.length === 1 && ['hrv', 'rhr'].includes(chosen[0]) ? chosen : ['hrv', 'rhr']).map((k) => all[k].score).filter((v) => v != null);
+  const tint = (score) => (score == null ? undefined : color(score));
+  const skin = all.temp.score;
+  const row = (n) => NIGHT.findIndex((x) => x.key === n);
+  const picture = person({
+    height: HALF, scale: 2.35, name: 'organ', hits: NIGHT_HITS,
+    colors: { brain: tint(all.sleep.score), lungs: tint(all.resp.score), heart: tint(heart.length ? Math.max(...heart) : null), skin: skin == null || isUsual(skin) ? undefined : color(skin) },
+    lit: chosen.length ? NIGHT[row(chosen[0])].organ : null,
+    pointAt: chosen.length ? [((row(chosen[0]) + row(chosen.at(-1))) / 2 + 0.5) * ROW, 4] : null,
+    rates: { heart: 60 / (all.rhr.value ?? 60), lungs: 60 / (all.resp.value ?? 14) },
+  });
+  const rows = NIGHT.map((n) => {
+    const { value, usual, score } = all[n.key];
+    const joined = s.ui.organ === 'heart' ? { hrv: ' upper', rhr: ' lower' }[n.key] ?? '' : '';
+    return `<button class="reading${joined}" data-organ="${n.key}" aria-pressed="${chosen.includes(n.key)}"><span class="line soft"><span>${n.name}</span><span>${usual == null ? '' : usual.toFixed(n.digits)}</span></span>
+      <span class="value"${score == null || isUsual(score) ? '' : ` style="color:${color(score)}"`}>${value == null ? '–' : value.toFixed(n.digits)}<small>${value == null ? '' : n.unit}</small></span></button>`;
+  }).join('');
+  return card('moon', key === today() ? 'Last night' : 'The night before', NIGHT.some((n) => all[n.key].usual != null) ? '<span class="usual">Your usual</span>' : '', `<div class="split tight">${picture}<div>${rows}</div></div><p class="tell" aria-live="polite">${tellNight(s, all)}</p>`);
+}
+
+/** "15 below your usual 55 ms", or null when it is within the usual range. */
+const away = (n, { value, usual, score }) => (isUsual(score) ? null : `${Math.abs(value - usual).toFixed(n.digits)} ${value > usual ? 'above' : 'below'} your usual`);
+
+function tellNight(s, all) {
+  const pick = s.ui.organ;
+  const scored = NIGHT.filter((n) => all[n.key].score != null);
+  if (!pick) {
+    if (!scored.length) return soft('After 5 nights, these are compared with your usual.');
+    const bad = scored.filter((n) => all[n.key].score >= 65).map((n) => n.name).map((name, i) => (i && name !== 'HRV' ? name.toLowerCase() : name));
+    return `${bad.length ? `${list(bad)} ${bad.length > 1 ? 'were' : 'was'} worse than your usual.` : 'Nothing was worse than your usual.'} ${soft('Tap the body or a reading to see why.')}`;
+  }
+  if (pick === 'heart') {
+    const [hrv, rhr] = [NIGHT[2], NIGHT[3]].map((n) => [n, all[n.key]]);
+    if (hrv[1].score != null && rhr[1].score != null) {
+      const say = ([n, r]) => away(n, r) ?? 'about your usual';
+      const bad = [hrv, rhr].filter(([, r]) => r.score >= 65).length;
+      const good = [hrv, rhr].some(([, r]) => r.score < 35);
+      return `HRV was ${say(hrv)}, resting pulse ${say(rhr)}. ${soft(bad > 1 ? 'Both point to strain or short recovery.' : bad ? 'One of the two points to strain.' : good ? 'Your heart recovered well.' : 'A normal night for your heart.')}`;
+    }
+  }
+  const n = NIGHT.find((x) => x.key === (pick === 'heart' ? 'hrv' : pick));
+  const r = all[n.key];
+  if (r.value == null) return soft(`No ${n.name === 'HRV' ? 'HRV' : n.name.toLowerCase()} reading for this night.`);
+  if (r.score == null) return soft('After 5 nights, this is compared with your usual.');
+  const tinted = (text) => `<span${isUsual(r.score) ? '' : ` style="color:${color(r.score)}"`}>${text}</span>`;
+  if (n.key === 'sleep') return `${tinted(`You got ${Math.round(r.part.value)}% of the sleep you needed.`)} ${soft(`Your usual is ${Math.round(r.part.typical)}%. Earlier short nights raise what you need.`)}`;
+  const off = away(n, r);
+  return off ? `${tinted(`${off} ${r.usual.toFixed(n.digits)}${n.unit}.`)} ${soft(r.score >= 65 ? n.high : n.low)}` : `${n.name} is in your usual range, around ${r.usual.toFixed(n.digits)}${n.unit}.`;
+}
+
+function todayScreen(s) {
+  const key = s.ui.picked;
+  const day = s.results[key];
+  const oldest = Object.keys(s.data.days).sort()[0] ?? key;
+  const synced = s.data.syncedAt ? `, updated ${dayKey(s.data.syncedAt) === today() ? clock(s.data.syncedAt) : date(dayKey(s.data.syncedAt), { month: 'short', day: 'numeric' })}` : '';
+  const status = s.busy ? `<span id="progress" aria-live="polite">${esc(s.busy)}</span>` : `<span>${key === today() ? `Today${synced}` : date(key, LONG)}</span>`;
+  const loading = s.busy && !s.data.syncedAt;
+  const title = loading ? 'Loading your Fitbit data' : day?.score != null ? `Stress ${key === today() ? 'is' : 'was'} ${VERDICT[levelOf(day.score)]}` : day?.daytime.status === 'calibrating' && key === today() ? 'Learning your normal' : 'No score yet';
+  const round = (attributes, name, label, off) => `<button class="round" ${attributes} aria-label="${label}"${off ? ' disabled' : ''}>${icon(name)}</button>`;
+  return `<div class="top">${status}<span class="buttons">${s.demo ? '' : round('data-do="sync"', 'sync', 'Sync', s.busy)}${round('data-go="-1"', 'left', 'Previous day', key <= oldest)}${round('data-go="1"', 'right', 'Next day', key >= today())}</span></div>
+    ${heading(title, loading ? 'The first time takes about a minute. Please keep this page open.' : summary(s, key))}${s.demo ? '' : finish()}${loading ? '' : scoreCard(s)}${dayChart(s)}${pulse(s)}${lastNight(s)}`;
+}
+
+// MARK: Trends
+
+const METRICS = [['stress', 'Stress'], ['hrv', 'HRV'], ['rhr', 'Pulse'], ['sleep', 'Sleep']];
+
+function dayByDay(s) {
+  const count = s.ui.range;
+  const keys = Array.from({ length: count }, (_, i) => addDays(today(), i - count + 1));
+  const signal = NIGHT.find((n) => n.key === s.ui.metric);
+  const width = 306 / count;
+  const values = keys.map((k) => (signal ? nightValue(s.data.days[k], signal.key) : s.results[k]?.score ?? null));
+  const known = values.filter((v) => v != null);
+  const usual = mean(known);
+  const swing = Math.max(sd(known), signal?.digits ? 0.2 : 1);
+  const reach = Math.max(...known.map((v) => Math.abs(v - usual)), 1.6 * swing);
+  const y = (v) => f1(signal ? 87 - ((v - usual) / reach) * 40 : 131 - v * 0.86);
+  const band = signal && known.length >= 5;
+  const at = keys.includes(s.ui.pick) ? s.ui.pick : keys.at(-1);
+  const marks = keys.map((k, i) => {
+    const v = values[i];
+    const on = k === at;
+    const x = f1((i + 0.5) * width);
+    const score = signal ? s.results[k]?.night.components.find((c) => c.signal === signal.key)?.score ?? 50 : v;
+    const label = count === 14 ? date(k, { weekday: 'narrow' }) : daysAgo(k) % 5 === 0 ? date(k, { day: 'numeric' }) : '';
+    return `<line x1="${x}" x2="${x}" y1="42" y2="132" stroke="#fff" stroke-opacity="${on ? 1 : 0.2}" stroke-width="${on ? 1.4 : 1}" stroke-dasharray="3 3"/>
+      ${v == null ? '' : `<circle cx="${x}" cy="${y(v)}" r="${on ? 6 : count > 14 ? 3.8 : 5}" fill="${on ? 'var(--pick)' : isUsual(score) ? 'var(--even)' : color(score)}"/>`}
+      ${label ? `<text x="${x}" y="151" text-anchor="middle">${label}</text>` : ''}
+      <rect class="hit" data-pick="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${v == null ? 'no reading' : signal ? v.toFixed(signal.digits) + signal.unit : Math.round(v)}" x="${f1(i * width)}" y="40" width="${f1(width)}" height="114"/>`;
+  }).join('');
+  const shown = values[keys.indexOf(at)];
+  const name = METRICS.find(([k]) => k === s.ui.metric)[1];
+  const title = shown == null ? 'No reading' : signal ? `${name} ${shown.toFixed(signal.digits)}${signal.unit}` : `Stress ${Math.round(shown)}`;
+  const under = !signal ? 'The line is your normal, 50' : band ? `The band is your usual, around ${usual.toFixed(signal.digits)}${signal.unit}` : 'Your usual shows after 5 nights';
+  return card('dots', 'Day by day', '', `${pill('metric', 'What to show', METRICS.map(([k, label]) => [k, label, s.ui.metric === k]))}
+    <svg viewBox="0 0 306 154" role="group" aria-label="${name} by day">${signal
+    ? band ? `<rect x="0" y="${y(usual + 0.56 * swing)}" width="306" height="${f1((1.12 * swing * 40) / reach)}" rx="6" fill="#fff" fill-opacity=".1"/>` : ''
+    : `<line x1="0" x2="306" y1="${y(50)}" y2="${y(50)}" stroke="var(--soft)"/>`}${marks}${tip((keys.indexOf(at) + 0.5) * width, 116, 306, title, dayName(at, { weekday: 'short', month: 'short', day: 'numeric' }))}</svg>
+    <div class="line"><span class="soft">${under}</span><button class="small" data-do="openDay">Open day ${icon('right')}</button></div>`);
+}
+
+function hours(s) {
+  const keys = Array.from({ length: 7 }, (_, i) => addDays(today(), i - 6));
+  const grid = keys.map((k) => byHour(s.results[k]));
+  if (!grid.flat().some((v) => v != null)) return '';
+  const size = 15.1;
+  const [pickedDay, pickedHour] = s.ui.cell ?? [];
+  const cells = grid.map((row, r) => `<text x="0" y="${f1(r * size + 11)}">${dayName(keys[r], { weekday: 'short' })}</text>${row.map((v, h) => {
+    const on = keys[r] === pickedDay && h === pickedHour;
+    const fill = v == null ? 'none' : v >= 50 ? `color-mix(in srgb,var(--high) ${Math.round(clamp((v - 60) / 28, 0, 1) * 100)}%,var(--raised))` : 'var(--low)';
+    return `<rect class="cell" data-cell="${keys[r]},${h}" x="${f1(36 + h * size)}" y="${f1(r * size)}" width="12.8" height="12.8" rx="3.5" style="fill:${fill}" fill-opacity="${v == null ? 1 : f1(clamp(Math.abs(v - 50) / 32, 0.12, 1))}" stroke="${on ? 'var(--pick)' : v == null ? 'rgba(255,255,255,.13)' : 'none'}" stroke-width="${on ? 2 : 1}"/>`;
+  }).join('')}`).join('');
+  const typical = Array.from({ length: COLUMNS / 4 }, (_, h) => { const v = grid.map((row) => row[h]).filter((x) => x != null); return v.length >= 3 ? mean(v) : null; });
+  const known = typical.filter((v) => v != null);
+  const at = (v) => hour(typical.indexOf(v) + FIRST);
+  const value = pickedDay && keys.includes(pickedDay) ? grid[keys.indexOf(pickedDay)][pickedHour] : undefined;
+  const right = value === undefined ? 'Last 7 days' : `${dayName(pickedDay, { weekday: 'short' })} ${hour(pickedHour + FIRST)}: ${value == null ? 'no reading' : Math.round(value)}`;
+  return card('calendar', 'When it rises', `<span aria-live="polite">${right}</span>`, `<svg viewBox="0 0 306 124" role="img" aria-label="Stress by hour for the last seven days">${cells}${[0, 6, 12].map((h) => `<text x="${f1(36 + h * size)}" y="122">${hour(h + FIRST)}</text>`).join('')}</svg>
+    <p>${known.length > 3 ? `Highest near ${at(Math.max(...known))}, calmest near ${at(Math.min(...known))}.` : soft('After three days with readings, this shows your most and least stressful hours.')}</p>`);
+}
+
+function trendsScreen(s) {
+  const scores = Array.from({ length: s.ui.range }, (_, i) => s.results[addDays(today(), -i)]?.score).filter((v) => v != null);
+  const average = mean(scores);
+  const n = (test) => scores.filter((v) => test(levelOf(v))).length;
+  const text = scores.length ? `Your stress averaged ${Math.round(average)} over ${plural(scores.length, 'day')}, ${VERDICT[levelOf(average)]}.` : 'Your first score comes after 5 days. Readings show right away.';
+  return `${heading('Trends', text)}${pill('range', 'Time range', [14, 30].map((d) => [d, `${d} days`, s.ui.range === d]))}
+    ${scores.length ? `<section class="three">${[['Calm days', n((l) => l === 'low'), 'low'], ['Normal days', n((l) => l === 'usual'), 'ink'], ['Stressed days', n((l) => l === 'raised' || l === 'high'), 'raised']].map(([label, value, tint]) => `<div><span class="mid" style="color:var(--${tint})">${value}</span><br><span class="soft">${label}</span></div>`).join('')}</section>` : ''}
+    ${dayByDay(s)}${hours(s)}`;
+}
+
+// MARK: Body age
+
+const AGE_ROW = 77;
+const AGE_PARTS = [
+  { key: 'sleep', name: 'Sleep', organ: 'brain', show: (v) => `${v.toFixed(1)} h`, tell: () => 'Anything from 6.5 to 8 hours is neutral.' },
+  { key: 'fitness', name: 'Cardio fitness', organ: 'lungs', show: (v) => v.toFixed(1), tell: (p) => `Typical for your age is ${Math.round(p.typical)}. Higher is better.`, none: 'Your Fitbit has not worked it out yet. It would make this more exact.' },
+  { key: 'pulse', name: 'Resting pulse', organ: 'heart', show: (v) => `${Math.round(v)} bpm`, tell: (p) => `Typical is ${Math.round(p.typical)}. Lower is better.` },
+  { key: 'steps', name: 'Steps a day', organ: 'legs', show: (v) => (Math.round(v / 100) * 100).toLocaleString(), tell: (p) => `The average is ${p.typical.toLocaleString()}. More helps up to about 11,000.` },
+];
+const AGE_HITS = [['fitness', 0, 60, 17, 28], ['fitness', -27, 64, 8, 32], ['fitness', 27, 64, 8, 32], ['steps', 0, 130, 18, 48], ['sleep', 0, 9, 10, 13], ['fitness', 0, 45, 14.5, 13], ['pulse', 2.4, 50, 7.5, 9]];
+const none = (v) => Math.abs(v) < 0.05;
+const yearsColor = (v) => (none(v) ? 'var(--usual)' : v < 0 ? 'var(--low)' : 'var(--raised)');
+const yearsText = (v) => (none(v) ? 'No change' : `${Math.abs(v).toFixed(1)} years ${v < 0 ? 'younger' : 'older'}`);
+
+const sexField = (s, id) => `<label>Sex (typical values differ)<select id="${id}">${[['', 'Rather not say'], ['female', 'Female'], ['male', 'Male']]
+  .map(([v, name]) => `<option value="${v}"${v === s.data.sex ? ' selected' : ''}>${name}</option>`).join('')}</select></label>`;
+
+/** The whole years that are shown, so every screen says the same. */
+const shownAge = (s, r) => { const off = Math.round(Math.abs(r.delta)); return { off, age: Number(s.data.age) + Math.sign(r.delta) * off }; };
+
+function bodyScreen(s) {
+  const r = bodyAge(s.data.days, s.data);
+  if (r.status === 'profile') {
+    return `${heading('How old is your body?', 'It compares your fitness, pulse, steps and sleep with what is typical for your age.')}
+      <section><label>Your age<input id="body-age" type="number" inputmode="numeric" min="18" max="110"></label>${sexField(s, 'body-sex')}
+      <button class="main" data-do="profile">Work out my body age</button><p class="soft">Both stay on this phone.</p></section>`;
+  }
+  if (r.status === 'young') return heading('Body age', 'The studies behind this only looked at adults, so there is no body age under 18.');
+  if (r.status === 'learning') {
+    return `${heading('Getting to know your body', `Your body age needs ${AGE_DAYS} days with a resting pulse. You have ${r.days} so far.`)}
+      <section><div class="steps" aria-hidden="true">${Array.from({ length: AGE_DAYS }, (_, i) => `<i class="${i < r.days ? 'done' : ''}"></i>`).join('')}</div></section>`;
+  }
+  const { off, age } = shownAge(s, r);
+  const real = Number(s.data.age);
+  const range = Math.ceil(r.range);
+  const [from, to] = [Math.min(real, age - range) - 4, Math.max(real, age + range) + 4];
+  const x = (v) => f1(((v - from) / (to - from)) * 306);
+  const older = age > real;
+  const label = (v, text, toRight, fill) => `<text x="${x(v) + (toRight ? -7 : 7)}" y="12" text-anchor="${toRight ? 'start' : 'end'}" style="fill:${fill}">${text}</text>`;
+  const scale = `<section><svg viewBox="0 0 306 50" role="img" aria-label="Body age ${age}, likely between ${age - range} and ${age + range}. Real age ${real}">
+    <line x1="0" x2="306" y1="28" y2="28" stroke="#fff" stroke-opacity=".25" stroke-dasharray="2 4"/><line x1="${x(age - range)}" x2="${x(age + range)}" y1="28" y2="28" stroke="var(--pick)" stroke-opacity=".32" stroke-width="12" stroke-linecap="round"/>
+    <circle cx="${x(age)}" cy="28" r="7" fill="var(--pick)"/><circle cx="${x(real)}" cy="28" r="4.5" fill="#fff"/>
+    ${label(age, `Body ${age}`, older, 'var(--pick)')}${label(real, `You ${real}`, !older, '#fff')}
+    <text x="${x(age - range)}" y="50" text-anchor="middle">${age - range}</text><text x="${x(age + range)}" y="50" text-anchor="middle">${age + range}</text></svg></section>`;
+  const rows = AGE_PARTS.map((p) => ({ ...p, part: r.parts.find((q) => q.key === p.key) }));
+  const at = rows.findIndex((p) => p.key === s.ui.part);
+  const chosen = rows[at];
+  const picture = person({
+    height: FULL, scale: 1.74, name: 'part', hits: AGE_HITS, lit: chosen?.organ, pointAt: chosen ? [(at + 0.5) * AGE_ROW, 16] : null,
+    colors: Object.fromEntries(rows.filter((p) => p.part).map((p) => [p.organ, yearsColor(p.part.years)])),
+    rates: { heart: 60 / (rows[2].part?.value ?? 60) },
+  });
+  const tell = !chosen ? `Green makes you younger, orange older. ${soft('Tap the body or a reading to see why.')}`
+    : chosen.part ? `<span style="color:${yearsColor(chosen.part.years)}">${chosen.name}: ${yearsText(chosen.part.years).toLowerCase()}.</span> ${soft(chosen.tell(chosen.part))}` : soft(chosen.none ?? 'There are too few days with this reading yet.');
+  return `${heading(`Your body is about ${age}`, `${off ? `${plural(off, 'year')} ${r.delta < 0 ? 'younger' : 'older'} than you are` : 'The same as your real age'}, give or take ${range}.`)}${scale}
+    ${card('body', 'What shapes it', '', `<div class="split">${picture}<div>${rows.map((p) => `<button class="reading tall" data-part="${p.key}" aria-pressed="${p === chosen}"><span class="soft">${p.name}</span><span class="value">${p.part ? p.show(p.part.value) : '–'}</span><span class="years"${p.part ? ` style="color:${yearsColor(p.part.years)}"` : ''}>${p.part ? yearsText(p.part.years) : 'No value yet'}</span></button>`).join('')}</div></div><p class="tell" aria-live="polite">${tell}</p>`)}
+    <p class="soft foot">${r.early ? `An early estimate from ${r.days} days. It settles after ${AGE_SETTLED}.` : 'From your last 30 days.'} It is based on large studies, not a medical result.</p>`;
+}
+
+// MARK: Your score
+
+const NAMES = { day: 'Heart rate while still', hrv: 'HRV', rhr: 'Resting pulse', sleep: 'Sleep', resp: 'Breathing', temp: 'Skin temperature' };
+const MEANING = {
+  day: 'Your pulse while sitting still, compared with your usual at that time of day.',
+  hrv: 'Heart rate variability, the change between beats. Low points to strain.',
+  rhr: 'High points to strain, illness or short recovery.',
+  sleep: 'How much of the sleep you needed you got.',
+  resp: 'Breaths a minute while asleep. Fast points to strain or illness.',
+  temp: 'While asleep. Warmer than usual points to illness or a hot room.',
+};
+const percent = (v) => `${Math.round(v * 100)}%`;
+const STANDARD = { day: 0.5, signals: Object.fromEntries(Object.entries(SIGNALS).map(([k, v]) => [k, v.weight])) };
+const shares = (mix) => ({ day: mix.day, ...Object.fromEntries(Object.entries(mix.signals).map(([k, v]) => [k, v * (1 - mix.day)])) });
+
+/** Today if it has a score, otherwise the last day that has one. */
+const latest = (s) => Object.keys(s.results).sort().reverse().find((k) => s.results[k].score != null);
+
+function which(s) {
+  const { status, have } = s.learned;
+  if (status === 'learning') {
+    const left = Object.fromEntries(Object.entries(NEED).map(([k, n]) => [k, Math.max(0, n - have[k])]));
+    const more = Math.max(left.checkIns, left.days, left.calm + left.tense);
+    const both = [left.calm && `${left.calm} calm or okay`, left.tense && `${left.tense} tense or stressed`].filter(Boolean).join(' and ');
+    return card('sliders', 'Tuning to you', `${have.checkIns} of ${NEED.checkIns} check-ins`, `<div class="steps" aria-hidden="true">${Array.from({ length: NEED.checkIns }, (_, i) => `<i class="${i < have.checkIns ? 'done' : ''}"></i>`).join('')}</div>
+      <p>Still needed: ${plural(more, 'more check-in', 'more check-ins')}${left.days ? ` on ${plural(left.days, 'more day', 'more days')}` : ''}${both ? `, with at least ${both}` : ''}.</p>
+      <p class="soft">One counts after the next update, if there is a night score and you were sitting still around that time.</p>`);
+  }
+  if (status === 'standard') return card('sliders', 'Tuning to you', plural(have.checkIns, 'check-in'), '<p>The standard formula already fits you best, so nothing was changed. It is tested again after every check-in.</p>');
+  const key = latest(s);
+  const on = s.data.adjust;
+  const [now, other] = [on ? s.tuned : s.standard, on ? s.standard : s.tuned].map((r) => Math.round(r[key]?.score ?? 50));
+  const when = key === today() ? 'today' : `on ${date(key, LONG)}`;
+  return card('sliders', 'Which score to use', '', `${pill('adjust', 'Which score to use', [['tuned', 'Tuned to you', on], ['standard', 'Standard', !on]])}
+    ${key ? `<div class="number" aria-live="polite"><span class="big">${now}</span><p class="soft">Your stress score ${when}, using the ${on ? 'tuned' : 'standard'} formula. ${on ? `With the standard one it would be ${other}.` : `Tuned to you it would be ${other}.`}</p></div>` : ''}`);
+
+}
+
+function weights(s) {
+  const own = s.learned.mix && shares(s.learned.mix);
+  const base = shares(STANDARD);
+  const used = own && s.data.adjust ? own : base;
+  const rows = Object.keys(NAMES).map((k) => {
+    const value = Math.round(used[k] * 100);
+    const line = Array.from({ length: 100 }, (_, i) => [i * 3 + 1.5, 3]);
+    return `<button class="weight" data-weight="${k}" aria-pressed="${s.ui.weight === k}"><span class="line"><span>${NAMES[k]}</span><span>${value}%</span></span><svg viewBox="0 0 300 6" aria-hidden="true">${dots(line.slice(0, value), s.ui.weight === k ? 'var(--pick)' : 'var(--usual)', 2.2)}${dots(line.slice(value), '#fff', 2.2, 0.16)}</svg></button>`;
+  }).join('');
+  const k = s.ui.weight;
+  const change = own ? Math.round(own[k] * 100) - Math.round(base[k] * 100) : 0;
+  const tell = !own ? MEANING[k] : `${percent(base[k])} in the standard formula, ${percent(own[k])} tuned to you. ${change > 0 ? 'It follows how you say you feel, so it counts for more.' : change < 0 ? 'It says less about how you feel, so it counts for less.' : 'Your check-ins have not changed it.'}`;
+  return card('list', 'What it counts', used === own ? 'Tuned to you' : 'Standard', `<div class="weights">${rows}</div><p class="soft tell" aria-live="polite">${NAMES[k]}: ${own ? tell : tell[0].toLowerCase() + tell.slice(1)}</p>`);
+}
+
+function how(s) {
+  const key = latest(s);
+  const day = s.results[key];
+  const tuned = Boolean(s.learned.mix && s.data.adjust);
+  const mix = tuned ? s.learned.mix : STANDARD;
+  const [score, night, daytime] = [day?.score, day?.night.score, day?.daytime.score].map((v) => (v == null ? null : Math.round(v)));
+  const total = Math.round(mix.day * 100);
+  const sum = night == null || daytime == null ? null : Math.round((total * daytime + (100 - total) * night) / 100);
+  const right = (v) => v ?? '–';
+  const nightNames = { hrv: 'HRV', rhr: 'resting pulse', sleep: 'sleep', resp: 'breathing', temp: 'skin' };
+  const { status, have, before: was, after } = s.learned;
+  const r = bodyAge(s.data.days, s.data);
+  const signed = (v) => `${v < 0 ? '−' : '+'} ${Math.abs(v).toFixed(1)}`;
+  const age = r.status === 'ready' ? shownAge(s, r).age : null;
+  const rows = [
+    ['score', 'Stress score', right(score), `${total}% × day ${daytime ?? ''} + ${100 - total}% × night ${night ?? ''}${sum == null ? '' : ` ${sum === score ? '=' : '≈'} ${score}`}`,
+      `Under 35 is calm, 35 to 64 normal, 65 to 84 raised, 85 and up high.${score != null && sum == null ? ' While one of the two is missing, the other counts alone.' : ''}`],
+    ['reading', 'Each reading', '0 to 100', 'distance = (today − usual) ÷ usual swing<br>score = 100 ÷ (1 + e<sup>−1.1 × distance</sup>)', 'Your usual scores 50. One normal swing worse scores 75, two score 90. Nights compare with your last 30, days with your last 14.'],
+    ['day', 'Day score', right(daytime), 'pulse − your usual at that time', 'Measured every 15 minutes while you are awake and still. Walking, workouts and naps are left out.'],
+    ['night', 'Night score', right(night), Object.entries(mix.signals).map(([k, v]) => `${percent(v)} ${nightNames[k]}`).join(' + '), 'Low HRV, short sleep, a high pulse, fast breathing and warm skin raise it. Sleep need is 7&nbsp;h&nbsp;36&nbsp;min plus part of any sleep debt.'],
+    ['tuning', 'Tuning', status === 'learning' ? `${have.checkIns} of ${NEED.checkIns}` : tuned ? 'On' : 'Off', 'new weight = standard + what check-ins show',
+      `Readings that follow how you feel count more (Bayesian ridge regression). It needs ${NEED.checkIns} check-ins over ${NEED.days} days, and is only used if it beats the standard on days it has not seen.${status === 'personal' ? ` Of two moments, it picked the more stressful one ${percent(after)} of the time, the standard ${percent(was)}.` : ''}`],
+    ['age', 'Body age', age == null ? '–' : `About ${age}`, `years = 8 × log₂(risk)${age == null ? '' : `<br>${s.data.age} ${r.parts.filter((p) => !none(p.years)).map((p) => `${signed(p.years)} ${p.key}`).join(' ')}`}`, 'The risk of dying doubles about every 8 years of age, so large studies let habits be turned into years. Pulse and steps count half, because they overlap with fitness.'],
+  ].map(([id, title, value, formula, text]) => [id, title, value, `<p class="formula">${formula}</p><p class="soft">${text}</p>`]);
+  return card('formula', 'How it works', '', folds('how', s.ui.how, rows));
+}
+
+const secretField = () => `<label>Client secret<input id="secret" type="password"${secret() ? ' placeholder="Saved on this phone"' : ''} autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
+const secretHelp = 'Find it in your <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Google project</a>: open Stress tracker, tap Add secret and copy the new one. Treat it like a password. It is stored only on this phone and sent only to Google.';
+const clientField = (s, hint = '') => `<label>Google client ID<input id="client" autocomplete="off" autocapitalize="off" spellcheck="false"${hint} value="${esc(s.data.clientId)}"></label>`;
+
+function settings(s) {
+  const stays = staysSignedIn();
+  const mix = s.learned.mix && s.data.adjust ? JSON.stringify(s.learned.mix) : 'standard';
+  return card('phone', 'Settings', '', folds('row', s.ui.row, [
+    ['google', 'Google Health', stays ? 'Connected' : 'Sign in every hour', `${stays ? '<p class="soft">Signed in. This page renews it by itself.</p>'
+      : `<p>Google asks you to sign in again every hour. Add your client secret once and this page renews the sign-in by itself.</p>${secretField()}<button class="main" data-do="stay">Stay signed in</button><p class="soft">${secretHelp}</p>`}
+      ${clientField(s)}<button data-do="saveClient">Save client ID</button>`],
+    ['about', 'Age and sex', s.data.age ? esc(s.data.age) : 'Not set', `<label>Your age<input id="age" type="number" inputmode="numeric" min="10" max="110" value="${esc(s.data.age)}"></label>${sexField(s, 'sex')}<button class="main" data-do="saveAbout">Save</button>
+      <p class="soft">Used to tell exercise from stress, and for your body age.</p>`],
+    ['widget', 'Widget', s.data.sentAt ? `Sent ${date(dayKey(s.data.sentAt), { month: 'short', day: 'numeric' })}` : '', `${s.learned.mix || s.data.sentAt ? `<p class="soft">The widget keeps the formula you last sent.</p><a class="button main" data-sent href="scriptable:///run/Stress%20Widget?mix=${encodeURIComponent(mix)}">Send my formula to the widget</a>` : ''}
+      <a class="button" href="widget.html">Set up the Home Screen widget</a>${stays ? '<button data-do="copySecret">Copy client secret for the widget</button>' : ''}`],
+    ['data', 'Your data', 'On this phone', '<p class="soft">Your readings go straight from Google to this phone and stay here.</p><button data-do="wipe">Delete everything on this phone</button>'],
+  ]));
+}
+
+function scoreScreen(s) {
+  const text = {
+    personal: `It starts from a standard formula. Your ${s.learned.have.checkIns} check-ins have tuned it to how stress feels for you.`,
+    standard: 'It uses a standard formula, which fits your check-ins best.',
+    learning: 'It uses a standard formula for now. Your check-ins will tune it to how stress feels for you.',
+  }[s.learned.status];
+  return `${heading('Your score', text)}${which(s)}${weights(s)}${how(s)}${s.demo ? '' : settings(s)}
+    <p class="soft foot">The score shows how worked up your body is, not why. Coffee, illness, heat and excitement raise it too. It is not medical advice.</p>`;
+}
+
+// MARK: Around the screens
+
+function checkIn(s) {
+  const now = s.data.checkIns.filter((c) => dayKey(c.t) === today());
+  const saved = now.find((c) => c.t === s.ui.saved);
+  const match = agreement(s.data.checkIns);
+  let text;
+  if (saved) {
+    const measured = measuredAt(saved.t, s.results);
+    const fits = saved.level === 3 || (saved.level > 3) === (measured >= 50);
+    text = `Saved as ${FEEL[saved.level - 1].toLowerCase()}. ${measured == null ? 'It counts after the next update.' : fits ? `Your pulse agrees, with stress at ${Math.round(measured)}.` : `Your pulse says ${Math.round(measured)}, which helps the score adjust.`}`;
+  } else if (now.length) text = `Today: ${list(now.slice(-3).map((c) => `${FEEL[c.level - 1].toLowerCase()} at ${clock(c.t)}`))}.`;
+  else if (match) text = `The score ${match.matches ? 'fits how you feel' : 'does not clearly follow how you feel yet'}: ${Math.round(match.stressed)} on average when stressed, ${Math.round(match.calm)} when calm.`;
+  else text = 'This teaches the score what stress feels like for you. Calm moments count as well.';
+  const column = (from, n) => Array.from({ length: n }, (_, i) => [4, from - i * 6]);
+  return `<div class="sheet" role="dialog" aria-label="Check in"><div class="line"><h2>How do you feel?</h2><span class="soft">Now, ${clock(Date.now())}</span></div>
+    <div class="feel">${FEEL.map((name, i) => `<button data-feel="${i + 1}" aria-pressed="${saved?.level === i + 1}"><svg viewBox="0 0 8 30" aria-hidden="true">${dots(column(27, i + 1), `var(--${FEEL_COLOR[i]})`, 4.4)}${dots(column(27 - (i + 1) * 6, 4 - i), '#fff', 4.4, 0.16)}</svg><span>${name}</span></button>`).join('')}</div>
+    <div class="line said"><p class="soft" aria-live="polite">${text}</p>${now.length ? `<button class="small" data-do="undo">Undo${saved ? '' : ' last'}</button>` : ''}</div></div>`;
+}
+
+const SCREENS = { today: todayScreen, trends: trendsScreen, body: bodyScreen, score: scoreScreen };
+
+function dock(s) {
+  const tab = (id, name, title) => [id, icon(name), s.ui.tab === id, title];
+  const add = `<button class="add" data-do="sheet" aria-expanded="${s.ui.sheet}" aria-label="${s.ui.sheet ? 'Close check-in' : 'Check in'}">${icon(s.ui.sheet ? 'close' : 'plus')}</button>`;
+  return `${s.ui.sheet ? '<div class="scrim" data-do="sheet"></div>' : ''}<nav class="dock">${s.ui.sheet ? checkIn(s) : ''}${pill('tab', 'Screens', [tab('today', 'home', 'Today'), tab('trends', 'bars', 'Trends'), ['check-in', add], tab('body', 'body', 'Body age'), tab('score', 'sliders', 'Your score and settings')], 'tabs')}</nav>`;
+}
+
+const noteCard = (s) => (s.note ? `<section class="note" role="status"><p>${esc(s.note)}</p></section>` : '');
+const finish = () => (awaitingCode() ? `<section><h2>Finish signing in</h2>
+  <p>If Google left you with a code, paste it here.</p>
+  <label>Code<input id="code" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <button class="main" data-do="paste">Finish</button></section>` : '');
+
+/** The level that colours the background. */
+export const mood = (s) => { const score = s.results[s.ui.tab === 'today' ? s.ui.picked : latest(s)]?.score; return score == null ? 'usual' : levelOf(score); };
+
+/** @param s {data, results, tuned, standard, learned, demo, busy, note, ui} */
+export function page(s) {
+  return `${s.demo ? '<div class="line sample"><span>Sample data</span><button class="small" data-do="leave">Close sample</button></div>' : ''}${noteCard(s)}${SCREENS[s.ui.tab](s)}${dock(s)}`;
+}
+
+export const welcome = (s) => `${heading('Stress', 'See how stressed your body is, using your Fitbit. You get one score a day. 50 is your own normal, higher means more stress.')}
+  ${noteCard(s)}${finish()}
+  <button data-do="demo">Look around with sample data</button>
+  <section><h2>Connect your Fitbit</h2>
+  ${clientField(s, ' placeholder="…apps.googleusercontent.com"')}${secretField()}
+  <button class="main" data-do="connect">Connect Google Health</button>
+  <p class="soft">The secret keeps you signed in. Without it, Google asks again every hour. ${secretHelp}</p>
+  <p class="soft">You make the ID once, in your own Google account. Address to enter there: <br><b>${esc(redirectURI())}</b></p></section>`;

@@ -209,6 +209,23 @@ function nightScore(today, history, performance, mix) {
   return { score: sum / total, components, nights };
 }
 
+/** A night signal as people read it. Sleep comes in hours. */
+export function nightValue(day, signal) {
+  const v = signal === 'sleep' ? (day?.sleeps ?? []).reduce((a, s) => a + s.asleep, 0) / 60 : day?.[signal];
+  return v > 0 ? v : null;
+}
+
+/** What one signal was in a night, what is usual, and its stress score. */
+export function nightReading(days, key, signal, components = []) {
+  const part = components.find((c) => c.signal === signal) ?? null;
+  let usual = part?.typical ?? null;
+  // Sleep is scored as a share of what was needed, but hours say more.
+  if (part && signal === 'sleep') {
+    usual = mean(Object.keys(days).filter((k) => k < key).sort().map((k) => nightValue(days[k], signal)).filter((v) => v != null).slice(-BASELINE_NIGHTS));
+  }
+  return { value: nightValue(days[key], signal), usual, score: part?.score ?? null, part };
+}
+
 function daytimeScore(day, earlier) {
   const empty = (status, extra = {}) => ({ status, score: null, windows: [], episodes: [], typical: null, ...extra });
   if (!day.rest) return empty(day.restStatus ?? 'noHeartRate');

@@ -31,6 +31,13 @@ All notable changes to this project are documented here. The format is based on
   strain page and on every workout
   ([#5](https://github.com/Luraxx/pulse/issues/5)).
 
+### Changed
+
+- New design for the web tracker and the Scriptable widget: dark, dotted charts, and a body that
+  lights up where last night differed from your usual. Four screens (Today, Trends, Body age,
+  Your score) and a check-in panel. *How it works* explains every formula with your own numbers.
+- The web tracker and the widget always show skin temperature in Celsius.
+
 ### Fixed
 
 - Time filters use `<` for the end. Google does not list `<=` as supported, which could

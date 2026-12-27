@@ -1,34 +1,31 @@
-import { SIGNALS, WINDOW, addDays, agreement, analyze, dayKey, dayStart, levelOf, measuredAt } from './engine.mjs';
-import { api, awaitingCode, finishSignIn, forgetToken, pasteCode, redirectURI, secret, setSecret, signIn, signOut, signedIn, snapshot, staysSignedIn, takeAnswer } from './health.mjs';
+import { addDays, analyze, dayKey, measuredAt } from './engine.mjs';
+import { api, finishSignIn, forgetToken, pasteCode, secret, setSecret, signIn, signOut, signedIn, snapshot, staysSignedIn, takeAnswer } from './health.mjs';
 import { sync } from './sync.mjs';
-import { AGE_DAYS, AGE_SETTLED, NEED, bodyAge, learnMix } from './personal.mjs';
+import { learnMix } from './personal.mjs';
 import { demoData } from './demo.mjs';
+import { COLUMNS, columns, daysAgo, esc, mood, page, pin, welcome } from './screens.mjs';
 
 const STORE = 'pulse-stress.data';
 const app = document.getElementById('app');
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-const dayName = (key, style = { weekday: 'long', month: 'short', day: 'numeric' }) => {
-  const today = dayKey(Date.now());
-  if (key === today) return 'Today';
-  if (key === addDays(today, -1)) return 'Yesterday';
-  return new Date(dayStart(key)).toLocaleDateString([], style);
-};
-const FEEL = ['Calm', 'Okay', 'So-so', 'Tense', 'Stressed'];
-const VERDICT = { low: 'Calmer than your normal', usual: 'About your normal', raised: 'Higher than your normal', high: 'Much higher than your normal' };
+const today = () => dayKey(Date.now());
 
 const load = () => {
-  const blank = { clientId: '', age: '', sex: '', adjust: true, days: {}, checkIns: [], syncedAt: null };
+  const blank = { clientId: '', age: '', sex: '', adjust: true, days: {}, checkIns: [], syncedAt: null, sentAt: null };
   try { return { ...blank, ...JSON.parse(localStorage.getItem(STORE)) }; } catch { return blank; }
 };
+const freshView = (picked = today()) => ({
+  tab: 'today', picked, organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null,
+  weight: 'hrv', how: null, row: null, sheet: false, saved: null, // saved: time of the check-in just made
+});
 let data = load();
 let demo = false;
 let busy = null; // progress text while syncing
 let note = null;
-let picked = dayKey(Date.now());
+let ui = freshView();
 let results = {};
 let learned = { status: 'learning', have: { checkIns: 0, days: 0, calm: 0, tense: 0 } };
-let standard = {}; // the same days without personal weights
+let standard = {}; // the days without personal weights
+let tuned = {}; // and with them
 
 function save() {
   if (demo) return;
@@ -38,256 +35,61 @@ function compute() {
   standard = analyze(data.days);
   for (const c of data.checkIns) c.score = measuredAt(c.t, standard) ?? c.score ?? null;
   learned = learnMix(data.checkIns, standard);
-  results = learned.mix && data.adjust ? analyze(data.days, undefined, learned.mix) : standard;
+  tuned = learned.mix ? analyze(data.days, undefined, learned.mix) : standard;
+  results = data.adjust ? tuned : standard;
 }
 const maxHR = () => 208 - 0.7 * (Number(data.age) || 30);
 
-// MARK: Parts of the page
+// MARK: Drawing the page
 
-const scoreBlock = (day) => {
-  if (day?.daytime.status === 'calibrating') return learning(day);
-  if (day?.score == null) return `<p class="verdict">No score yet</p><p class="soft">${esc(why(day))}</p>`;
-  const score = Math.round(day.score);
-  const parts = [
-    day.night.score != null && `night ${Math.round(day.night.score)}`,
-    day.daytime.score != null && `day ${Math.round(day.daytime.score)}`,
-  ].filter(Boolean);
-  return `<div class="now"><span class="big">${score}</span><div><p class="verdict">${VERDICT[levelOf(day.score)]}</p><p class="soft">From ${parts.join(' and ')}</p></div></div>
-    <div class="scale" role="img" aria-label="${score} out of 100, 50 is your normal"><i style="left:${Math.min(Math.max(score, 1), 99)}%"></i></div>
-    <div class="ends"><span>Calm</span><span>50 = your normal</span><span>High</span></div>
-    ${day.daytime.score == null ? `<p class="soft">${esc(why(day))}</p>` : ''}`;
-};
-
-function learning(day) {
-  const had = day.daytime.days;
-  const left = 5 - had;
-  const when = day.date !== dayKey(Date.now()) ? 'There were too few earlier days for a score on this day.'
-    : `Your Fitbit is connected. The first score needs 5 earlier days to compare with and should come ${left === 1 ? 'tomorrow' : `in about ${left} days`}, if you keep wearing the band.`;
-  return `<p class="verdict">Learning your normal: ${had} of 5 days</p>
-    <div class="steps" aria-hidden="true">${Array.from({ length: 5 }, (_, i) => `<i class="${i < had ? 'done' : ''}"></i>`).join('')}</div>
-    <p class="soft">${when}</p>`;
-}
-
-function why(day) {
-  if (!day) return 'No data for this day. Wear your Fitbit, open the Google Health app so it syncs, then tap Sync here.';
-  const d = day.daytime;
-  if (d.status === 'calibrating') return `Still learning your normal: ${d.days} of 5 days so far.`;
-  return {
-    tooLittleRest: 'The daytime score needs about two hours of sitting still. Check back later.',
-    noHeartRate: 'No heart rate arrived for this day yet.',
-    noMovementData: 'No step data for this day, so walking can’t be told apart from stress.',
-  }[d.status] ?? '';
-}
-
-function timeline(key, day) {
-  const windows = day?.daytime.windows ?? [];
-  if (!windows.length) return '';
-  const start = dayStart(key);
-  const [W, HEIGHT, from, to] = [340, 120, 6, 24];
-  const x = (t) => ((t - start) / 3_600_000 - from) / (to - from) * W;
-  const shown = windows.filter((w) => x(w.start) >= 0);
-  const bars = shown.map((w) => {
-    const h = Math.max(3, w.score);
-    return `<rect class="${levelOf(w.score)}" x="${x(w.start).toFixed(1)}" y="${(100 - h).toFixed(1)}" width="3.7" height="${h.toFixed(1)}" rx="1"/>`;
-  }).join('');
-  const hours = [6, 9, 12, 15, 18, 21, 24].map((h) => {
-    const label = new Date(start + h * 3_600_000).toLocaleTimeString([], { hour: 'numeric' });
-    return `<text x="${(h - from) / (to - from) * W}" y="${HEIGHT - 2}" text-anchor="${h === 6 ? 'start' : h === 24 ? 'end' : 'middle'}">${esc(label)}</text>`;
-  }).join('');
-  const marks = data.checkIns.filter((c) => dayKey(c.t) === key && x(c.t) >= 0)
-    .map((c) => `<circle class="mark" cx="${x(c.t).toFixed(1)}" cy="-6" r="3.5"/>`).join('');
-  const { episodes } = day.daytime;
-  const list = episodes.length
-    ? episodes.map((e) => `<p><span class="dot high"></span>${clock(e.start)} to ${clock(e.end)}, about ${Math.round(e.bpm)} bpm</p>`).join('')
-    : '<p>No long stretches of high stress.</p>';
-  return `<section><h2>Through the day</h2>
-    <svg id="timeline" viewBox="0 -12 ${W} ${HEIGHT + 12}" role="img" aria-label="Stress through the day, ${episodes.length} long high stretches">
-    ${bars}<line class="grid" x1="0" x2="${W}" y1="50" y2="50"/>${marks}${hours}<rect class="hit" x="0" y="-12" width="${W}" height="112"/></svg>
-    <p class="soft" id="readout" aria-live="polite">Tap the chart for details. Gaps are when you were moving, asleep or not wearing the band.</p>
-    <div class="stack">${list}</div></section>`;
-}
-
-/** Plain readings for the first days, when there is nothing to compare them with. */
-function readings(key) {
-  const d = data.days[key];
-  if (!d) return '';
-  const night = (d.sleeps ?? []).reduce((a, b) => (b.asleep > (a?.asleep ?? 0) ? b : a), null);
-  const still = (d.rest ?? []).map((w) => w.bpm).sort((a, b) => a - b);
-  const rows = [
-    night && ['Sleep', `${Math.floor(night.asleep / 60)} h ${Math.round(night.asleep % 60)} min`],
-    d.hrv != null && ['Heart rate variability', `${Math.round(d.hrv)} ms`],
-    d.rhr != null && ['Resting heart rate', `${Math.round(d.rhr)} bpm`],
-    d.resp != null && ['Breaths per minute', d.resp.toFixed(1)],
-    d.temp != null && ['Skin temperature', degrees(d.temp)],
-    still.length && ['Heart rate while sitting still', `${Math.round(still[still.length >> 1])} bpm`],
-  ].filter(Boolean);
-  if (!rows.length) return '';
-  return `<section><h2>Readings from your Fitbit</h2><table>${rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('')}</table></section>`;
-}
-const degrees = (v) => (/^en-US/.test(navigator.language) ? `${(v * 1.8 + 32).toFixed(1)} °F` : `${v.toFixed(1)} °C`);
-
-function lastNight(day) {
-  const parts = day?.night.components ?? [];
-  if (!parts.length) return readings(picked);
-  const info = {
-    hrv: ['Heart rate variability', (v) => `${Math.round(v)} ms`],
-    rhr: ['Resting heart rate', (v) => `${Math.round(v)} bpm`],
-    sleep: ['Sleep vs need', (v) => `${Math.round(v)}%`],
-    resp: ['Breaths per minute', (v) => v.toFixed(1)],
-    temp: ['Skin temperature', degrees],
-  };
-  const rows = parts.map((c) => {
-    const [name, format] = info[c.signal];
-    const level = levelOf(c.score);
-    return `<tr><td><span class="dot ${level}" role="img" aria-label="${VERDICT[level]}"></span>${name}</td><td>${format(c.value)}</td><td class="soft">${format(c.typical)}</td></tr>`;
-  }).join('');
-  return `<section><h2>${day.date === dayKey(Date.now()) ? 'Last night' : 'The night before'}</h2><table><tr><th>Dot shows its stress level</th><th>Night</th><th>Usual</th></tr>${rows}</table></section>`;
-}
-
-function trend() {
-  const today = dayKey(Date.now());
-  const keys = Array.from({ length: 14 }, (_, i) => addDays(today, i - 13));
-  if (!keys.some((k) => results[k]?.score != null)) return '';
-  const step = 340 / 14;
-  const bars = keys.map((key, i) => {
-    const score = results[key]?.score;
-    const label = new Date(dayStart(key)).toLocaleDateString([], { weekday: 'narrow' });
-    const h = Math.max(3, score ?? 0);
-    return `${key === picked ? `<rect class="picked" x="${i * step}" y="-4" width="${step}" height="124" rx="5"/>` : ''}
-      ${score == null ? '' : `<rect class="${levelOf(score)}" x="${i * step + 4}" y="${100 - h}" width="${step - 8}" height="${h}" rx="3"/>`}
-      <text x="${(i + 0.5) * step}" y="115" text-anchor="middle">${esc(label)}</text>
-      <rect class="hit" data-day="${key}" x="${i * step}" y="-4" width="${step}" height="124" tabindex="0" role="button" aria-label="${esc(dayName(key))}: ${score == null ? 'no score' : Math.round(score)}"/>`;
-  }).join('');
-  return `<section><h2>Last two weeks</h2><svg viewBox="0 -4 340 124">${bars}<line class="grid" x1="0" x2="340" y1="50" y2="50" pointer-events="none"/></svg><p class="soft">Tap a day to open it.</p></section>`;
-}
-
-function feelings() {
-  const today = data.checkIns.filter((c) => dayKey(c.t) === picked);
-  const match = agreement(data.checkIns);
-  const sentence = match
-    ? match.matches
-      ? `The score fits how you feel: ${Math.round(match.stressed)} on average when you felt stressed, ${Math.round(match.calm)} when calm.`
-      : `So far the score doesn’t clearly follow how you feel (${Math.round(match.stressed)} when stressed, ${Math.round(match.calm)} when calm).`
-    : 'Check in a few times a day, when you feel calm as well as when you feel stressed.';
-  return `<section><h2>How do you feel right now?</h2>
-    <div class="feel">${FEEL.map((f, i) => `<button data-feel="${i + 1}"><b>${i + 1}</b>${f}</button>`).join('')}</div>
-    ${today.length ? `<p>${today.map((c) => `${clock(c.t)} ${FEEL[c.level - 1].toLowerCase()}`).join(', ')} <button data-do="undo">Undo last</button></p>` : ''}
-    <p class="soft">${sentence}</p></section>`;
-}
-
-const NAMES = { day: 'Heart rate while still', hrv: 'Heart rate variability', rhr: 'Resting heart rate', sleep: 'Sleep', resp: 'Breathing', temp: 'Skin temperature' };
-const percent = (v) => `${Math.round(v * 100)}%`;
-
-/** How the score adjusts itself to the check-ins. */
-function personal() {
-  const { status, have, before, after, mix } = learned;
-  if (status === 'learning') {
-    const left = Object.fromEntries(Object.entries(NEED).map(([k, n]) => [k, Math.max(0, n - have[k])]));
-    const more = Math.max(left.checkIns, left.days, left.calm + left.tense);
-    const both = [left.calm && `${left.calm} calm (1 or 2)`, left.tense && `${left.tense} stressed (4 or 5)`].filter(Boolean).join(' and ');
-    const missing = `${more} more ${more === 1 ? 'check-in' : 'check-ins'}${left.days ? ` on ${left.days} more ${left.days === 1 ? 'day' : 'days'}` : ''}${both ? `, at least ${both}` : ''}`;
-    return `<section><h2>Adjusting to you</h2>
-      <p>The score learns from your check-ins which body signals follow how you feel.</p>
-      <div class="bar" role="img" aria-label="${have.checkIns} of ${NEED.checkIns} check-ins"><i style="width:${Math.min(100, (have.checkIns / NEED.checkIns) * 100)}%"></i></div>
-      <p class="soft">Still needed: ${missing}. A check-in counts after the next update, if there is a night score and you were sitting still around that time.</p></section>`;
-  }
-  if (status === 'standard') {
-    return `<section><h2>Adjusting to you</h2><p>The standard score already fits you best, so nothing was changed.</p>
-      <p class="soft">Tested on ${have.checkIns} check-ins from ${have.days} days. It is tested again after every check-in.</p></section>`;
-  }
-  const rows = [['day', mix.day, 0.5], ...Object.entries(mix.signals).map(([k, v]) => [k, v * (1 - mix.day), SIGNALS[k].weight / 2])]
-    .map(([k, now, was]) => `<tr><td>${NAMES[k]}</td><td>${percent(now)}</td><td class="soft">${percent(was)}</td></tr>`).join('');
-  const [mine, usual] = [results[picked]?.score, standard[picked]?.score];
-  return `<section><h2>${data.adjust ? 'Adjusted to you' : 'Adjustment is off'}</h2>
-    <p>Of two moments, your adjusted score picks the more stressful one ${percent(after)} of the time. The standard score manages ${percent(before)}.</p>
-    ${data.adjust && mine != null ? `<p>${esc(dayName(picked))}: <b>${Math.round(mine)}</b>, standard score ${Math.round(usual)}.</p>` : ''}
-    <table><tr><th>Counts towards the score</th><th>You</th><th>Standard</th></tr>${rows}</table>
-    <p class="soft">Learned from ${have.checkIns} check-ins and tested on days it had not seen. It keeps learning.${demo ? '' : ' Your widget keeps the last version you sent.'}</p>
-    <div class="row"><button data-do="adjust">${data.adjust ? 'Use the standard score' : 'Use my adjusted score'}</button>
-    ${demo ? '' : `<a class="button" href="scriptable:///run/Stress%20Widget?mix=${encodeURIComponent(data.adjust ? JSON.stringify(mix) : 'standard')}">Send to my widget</a>`}</div></section>`;
-}
-
-const sexField = (id) => `<label>Sex (typical values differ)<select id="${id}">${[['', 'Rather not say'], ['female', 'Female'], ['male', 'Male']]
-  .map(([v, name]) => `<option value="${v}" ${v === data.sex ? 'selected' : ''}>${name}</option>`).join('')}</select></label>`;
-
-function bodyAgeCard() {
-  const r = bodyAge(data.days, data);
-  const card = (inner) => `<section><h2>Body age</h2>${inner}</section>`;
-  if (r.status === 'profile') {
-    return card(`<p>Compares your fitness, pulse, steps and sleep with what is typical for your age.</p>
-      <label>Your age<input id="body-age" type="number" inputmode="numeric" min="18" max="110"></label>${sexField('body-sex')}
-      <button class="main" data-do="profile">Work out my body age</button><p class="soft">Both stay on this phone.</p>`);
-  }
-  if (r.status === 'young') return card('<p>The studies behind this only looked at adults, so there is no body age under 18.</p>');
-  if (r.status === 'learning') {
-    return card(`<p>Needs ${AGE_DAYS} days with a resting heart rate. You have ${r.days} so far.</p><div class="bar" aria-hidden="true"><i style="width:${(r.days / AGE_DAYS) * 100}%"></i></div>`);
-  }
-  const off = Math.round(Math.abs(r.delta));
-  const verdict = off < 1 ? 'About your real age' : `${off} ${off === 1 ? 'year' : 'years'} ${r.delta < 0 ? 'younger' : 'older'} than you are`;
-  const show = {
-    fitness: ['Cardio fitness', (v) => v.toFixed(0)],
-    pulse: ['Resting heart rate', (v) => `${Math.round(v)} bpm`],
-    steps: ['Steps a day', (v) => Math.round(v / 100) * 100],
-    sleep: ['Sleep', (v) => `${v.toFixed(1)} h`],
-  };
-  const signed = (v) => (Math.abs(v) < 0.05 ? '0' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`);
-  const rows = r.parts.map((p) => {
-    const [name, format] = show[p.key];
-    return `<tr><td>${name}</td><td>${format(p.value).toLocaleString()}</td><td class="soft">${format(p.typical).toLocaleString()}</td><td>${signed(p.years)}</td></tr>`;
-  }).join('');
-  return card(`<div class="now"><span class="big">${Number(data.age) + Math.sign(r.delta) * off}</span><div><p class="verdict">${verdict}</p><p class="soft">Give or take ${Math.ceil(r.range)} years</p></div></div>
-    <table><tr><th></th><th>You</th><th>Typical</th><th>Years</th></tr>${rows}</table>
-    <p class="soft">${r.early ? `Early estimate from ${r.days} days. It settles after ${AGE_SETTLED}. ` : 'From your last 30 days. '}${r.parts.some((p) => p.key === 'fitness') ? '' : 'Your Fitbit has not worked out a cardio fitness value yet, which would make this more exact. '}Based on large studies of how habits and life expectancy go together. It is an estimate, not a medical result.</p>`);
-}
-
-const settings = () => `<details id="settings"><summary>Settings</summary>
-  <label>Your age (used to tell exercise from stress)<input id="age" type="number" inputmode="numeric" min="10" max="110" value="${esc(data.age)}"></label>
-  ${sexField('sex')}
-  <label>Google client ID<input id="client" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(data.clientId)}"></label>
-  <div class="row"><button data-do="settings">Save</button><button data-do="wipe">Delete everything on this phone</button></div>
-  ${staysSignedIn() ? '<p>Signed in. This page renews it by itself.</p><div class="row"><button data-do="copySecret">Copy client secret for the widget</button></div>' : ''}
-  <p><a href="widget.html">Add a Home Screen widget</a></p>
-  <p class="soft">Your readings go straight from Google to this phone and stay here. The score shows how worked up your body is, not why: coffee, illness, heat and excitement raise it too. It is not medical advice.</p></details>`;
-
-const secretField = () => `<label>Client secret<input id="secret" type="password" ${secret() ? 'placeholder="Saved on this phone"' : ''} autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
-const secretHelp = `Find it in your <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Google project</a>: open Stress tracker, tap Add secret and copy the new one. Treat it like a password. It is stored only on this phone and sent only to Google.`;
-
-const stay = () => (staysSignedIn() ? '' : `<section><h2>Stay signed in</h2>
-  <p>Google asks you to sign in again every hour. Add your client secret once and this page renews the sign-in by itself.</p>
-  ${secretField()}<button class="main" data-do="stay">Stay signed in</button><p class="soft">${secretHelp}</p></section>`);
-
-const finish = () => (awaitingCode() ? `<section><h2>Finish signing in</h2>
-  <p>If Google left you with a code, paste it here.</p>
-  <label>Code<input id="code" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-  <button class="main" data-do="paste">Finish</button></section>` : '');
-
-const welcome = () => `<header><h1>Stress</h1></header>
-  ${note ? `<section><p class="note">${esc(note)}</p></section>` : ''}${finish()}
-  <section><p class="verdict">See how stressed your body is, using your Fitbit.</p>
-  <p>You get one score a day. 50 is your own normal, higher means more stress.</p>
-  <button data-do="demo">Look around with sample data</button></section>
-  <section><h2>Connect your Fitbit</h2>
-  <label>Google client ID<input id="client" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="…apps.googleusercontent.com" value="${esc(data.clientId)}"></label>
-  ${secretField()}
-  <button class="main" data-do="connect">Connect Google Health</button>
-  <p class="soft">The secret keeps you signed in. Without it, Google asks again every hour. ${secretHelp}</p>
-  <p class="soft">You make the ID once, in your own Google account. Address to enter there: <br><b>${esc(redirectURI())}</b></p></section>`;
-
+const state = () => ({ data, results, tuned, standard, learned, demo, busy, note, ui });
 let drawn = '';
+let drawnOn = today();
 const stored = () => snapshot() + localStorage.getItem(STORE);
 
-function render() {
+/** @param keep keep what is being typed, for updates that the user did not ask for */
+function render({ keep = false } = {}) {
   drawn = stored();
-  if (!demo && !data.syncedAt && !busy) { app.innerHTML = welcome(); return; }
-  const day = results[picked];
-  const synced = data.syncedAt ? `Updated ${dayKey(data.syncedAt) === dayKey(Date.now()) ? clock(data.syncedAt) : dayName(dayKey(data.syncedAt))}` : '';
-  app.innerHTML = `<header><div><h1>${esc(dayName(picked))}</h1><p class="soft">${esc(demo ? 'Sample data' : synced)}</p></div>
-    ${demo ? '<button data-do="leave">Close sample</button>' : `<button class="main" data-do="sync" ${busy ? 'disabled' : ''}>Sync</button>`}</header>
-    ${busy ? `<section aria-live="polite"><p id="progress">${esc(busy)}</p></section>` : ''}
-    ${note ? `<section><p class="note">${esc(note)}</p></section>` : ''}${demo ? '' : finish()}
-    <section>${scoreBlock(day)}</section>
-    ${picked === dayKey(Date.now()) ? feelings() : ''}
-    ${timeline(picked, day)}${lastNight(day)}${trend()}${personal()}${bodyAgeCard()}${demo ? '' : stay() + settings()}`;
+  // Left open overnight: move on with the day.
+  if (!demo && drawnOn !== today()) { if (ui.picked === drawnOn) ui.picked = today(); drawnOn = today(); }
+  const typed = keep ? [...app.querySelectorAll('input, select')].map((field) => [field.id, field.value]) : [];
+  const active = document.activeElement?.id;
+  const s = state();
+  const first = !demo && !data.syncedAt && !busy;
+  document.body.dataset.mood = first ? 'usual' : mood(s);
+  app.innerHTML = first ? welcome(s) : page(s);
+  for (const [id, value] of typed) { const field = document.getElementById(id); if (field) field.value = value; }
+  if (keep && active) document.getElementById(active)?.focus({ preventScroll: true });
+  bindDay();
+}
+function tell(text) { note = text; render(); scrollTo({ top: 0 }); }
+
+/** Sliding along the day chart. */
+function bindDay() {
+  const chart = document.getElementById('day');
+  if (!chart) return;
+  const all = columns(results[ui.picked]);
+  const peak = all.reduce((best, w, i) => (w && w.score > (all[best]?.score ?? -1) ? i : best), 0);
+  let at = peak;
+  const show = (column, asked = true) => {
+    at = Math.min(Math.max(column, 0), COLUMNS - 1);
+    const p = pin(state(), at);
+    document.getElementById('pin').innerHTML = p.svg;
+    if (asked) document.getElementById('readout').textContent = p.readout;
+    chart.setAttribute('aria-valuenow', at);
+    chart.setAttribute('aria-valuetext', p.spoken);
+  };
+  const follow = (event) => {
+    const box = chart.getBoundingClientRect();
+    show(Math.floor(((event.clientX - box.left) / box.width) * COLUMNS));
+  };
+  show(peak, false);
+  chart.onpointerdown = follow;
+  chart.onpointermove = follow; // a finger only moves while it touches
+  chart.onkeydown = (event) => {
+    const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+    if (step) { event.preventDefault(); show(at + step); }
+  };
 }
 
 // MARK: Actions
@@ -295,7 +97,7 @@ function render() {
 async function runSync() {
   busy = 'Starting…';
   note = null;
-  render();
+  render({ keep: true });
   try {
     const problems = await sync(data.days, maxHR(), (text) => {
       busy = text;
@@ -305,7 +107,7 @@ async function runSync() {
     data.syncedAt = Date.now();
     if (problems.length) note = `Google didn’t deliver ${problems.join(', ')}. Everything else is up to date.`;
   } catch (e) {
-    if (e.code) note = `Google didn’t renew your sign-in (${e.message}).${staysSignedIn() ? ' Tap Sync to try again.' : ' Please add your client secret again.'}`;
+    if (e.code) note = `Google didn’t renew your sign-in (${e.message}).${staysSignedIn() ? ' Tap Sync to try again.' : ' Please add your client secret again under Settings.'}`;
     else if (e.status === 401) { forgetToken(); note = 'Your Google sign-in ended. Tap Sync to continue.'; }
     else if (e.status === 403) note = `Google refused access. Check that the Google Health API is switched on in your Google project. (${e.message})`;
     else note = 'No connection to Google. Check your internet and tap Sync again.';
@@ -313,7 +115,7 @@ async function runSync() {
   busy = null;
   compute();
   save();
-  render();
+  render({ keep: true });
 }
 
 const startSync = () => (signedIn() ? runSync() : signIn(data.clientId, Boolean(data.syncedAt)));
@@ -322,54 +124,50 @@ const readSecret = () => document.getElementById('secret').value.trim() || secre
 const validClient = (id) => /^[\w-]+\.apps\.googleusercontent\.com$/.test(id);
 
 const actions = {
-  demo() { demo = true; note = null; data = demoData(); compute(); picked = data.show; render(); },
-  leave() { demo = false; data = load(); picked = dayKey(Date.now()); compute(); render(); },
+  demo() { demo = true; note = null; data = demoData(); compute(); ui = freshView(data.show); render(); scrollTo({ top: 0 }); },
+  leave() { demo = false; data = load(); ui = freshView(); compute(); render(); scrollTo({ top: 0 }); },
   sync: startSync,
   connect() {
-    if (!validClient(readClient())) { note = 'That doesn’t look like a Google client ID. It ends in .apps.googleusercontent.com'; render(); return; }
+    if (!validClient(readClient())) { tell('That doesn’t look like a Google client ID. It ends in .apps.googleusercontent.com'); return; }
     data.clientId = readClient();
     save();
     if (readSecret()) setSecret(data.clientId, readSecret());
     startSync();
   },
   stay() {
-    if (!readSecret()) { note = 'Please paste your client secret first.'; render(); scrollTo({ top: 0 }); return; }
+    if (!readSecret()) { tell('Please paste your client secret first.'); return; }
     setSecret(data.clientId, readSecret());
     startSync();
   },
   async paste() {
     const done = await pasteCode(document.getElementById('code').value);
-    if (done === 'ok') { runSync(); return; }
-    note = done.error;
-    render();
-    scrollTo({ top: 0 });
+    if (done === 'ok') runSync();
+    else tell(done.error);
   },
   async copySecret() {
-    try { await navigator.clipboard.writeText(secret()); note = 'Client secret copied. Paste it only into Scriptable.'; } catch { note = 'Copying was blocked. Please try again.'; }
-    render();
-    scrollTo({ top: 0 });
+    let text = 'Client secret copied. Paste it only into Scriptable.';
+    try { await navigator.clipboard.writeText(secret()); } catch { text = 'Copying was blocked. Please try again.'; }
+    tell(text);
   },
-  settings() {
-    if (!validClient(readClient())) { note = 'That doesn’t look like a Google client ID, so nothing was saved.'; render(); return; }
+  saveClient() {
+    if (!validClient(readClient())) { tell('That doesn’t look like a Google client ID, so nothing was saved.'); return; }
     if (readClient() !== data.clientId) signOut(); // the old sign-in belongs to the old ID
+    data.clientId = readClient();
+    save();
+    tell('Saved.');
+  },
+  saveAbout() {
     data.age = document.getElementById('age').value;
     data.sex = document.getElementById('sex').value;
-    data.clientId = readClient();
-    note = 'Saved.';
     save();
-    render();
-  },
-  adjust() {
-    data.adjust = !data.adjust;
-    compute();
-    save();
-    render();
+    tell('Saved.');
   },
   profile() {
     const age = Number(document.getElementById('body-age').value);
-    if (!(age >= 1 && age <= 110)) { note = 'Please enter your age first.'; render(); scrollTo({ top: 0 }); return; }
+    if (!(age >= 1 && age <= 110)) { tell('Please enter your age first.'); return; }
     data.age = String(Math.round(age));
     data.sex = document.getElementById('body-sex').value;
+    note = null;
     save();
     render();
   },
@@ -379,43 +177,91 @@ const actions = {
     localStorage.removeItem(STORE);
     data = load();
     note = null;
+    ui = freshView();
     compute();
     render();
+    scrollTo({ top: 0 });
+  },
+  sheet() {
+    ui.sheet = !ui.sheet;
+    ui.saved = null;
+    render();
+    document.querySelector(ui.sheet ? '[data-feel]' : '.add')?.focus({ preventScroll: true });
   },
   undo() {
-    const last = data.checkIns.findLastIndex((c) => dayKey(c.t) === picked);
+    const last = data.checkIns.findLastIndex((c) => (ui.saved ? c.t === ui.saved : dayKey(c.t) === today()));
     if (last >= 0) data.checkIns.splice(last, 1);
+    ui.saved = null;
     compute();
     save();
     render();
   },
+  openDay() { openDay(ui.pick ?? today()); },
 };
 
-function pickDay(target) {
-  picked = target.dataset.day;
+function openDay(key) {
+  ui.tab = 'today';
+  ui.picked = key;
   render();
   scrollTo({ top: 0 });
 }
+const toggle = (name) => (value) => { ui[name] = ui[name] === value ? null : value; render(); };
+const choose = (name, convert = (v) => v) => (value) => { ui[name] = convert(value); render(); };
 
-app.addEventListener('click', (event) => {
-  const target = event.target.closest('[data-do], [data-feel], [data-day], #timeline');
-  if (!target) return;
-  if (target.dataset.do) actions[target.dataset.do]();
-  else if (target.dataset.feel) {
-    data.checkIns.push({ t: Date.now(), level: Number(target.dataset.feel), score: null });
+/** What a tap on data-<name> does. */
+const taps = {
+  do: (value) => actions[value](),
+  tab(value) {
+    const same = ui.tab === value;
+    ui.tab = value;
+    ui.sheet = false;
+    ui.saved = null;
+    note = null;
+    if (same && value === 'today') ui.picked = demo ? data.show : today();
+    render();
+    scrollTo({ top: 0 });
+  },
+  go(value) {
+    const next = addDays(ui.picked, Number(value));
+    if (daysAgo(next) >= 0) { ui.picked = next; render(); }
+  },
+  day: choose('picked'),
+  organ: toggle('organ'),
+  part: toggle('part'),
+  metric: choose('metric'),
+  range: choose('range', Number),
+  pick: choose('pick'),
+  cell: choose('cell', (v) => [v.split(',')[0], Number(v.split(',')[1])]),
+  weight: choose('weight'),
+  how: toggle('how'),
+  row: toggle('row'),
+  adjust(value) { data.adjust = value === 'tuned'; compute(); save(); render(); },
+  feel(value) {
+    // Tapping another feeling right away corrects the first one.
+    if (ui.saved) data.checkIns = data.checkIns.filter((c) => c.t !== ui.saved);
+    ui.saved = Date.now();
+    data.checkIns.push({ t: ui.saved, level: Number(value), score: null });
     compute();
     save();
     render();
-  } else if (target.dataset.day) pickDay(target);
-  else {
-    const box = target.getBoundingClientRect();
-    const t = dayStart(picked) + (6 + ((event.clientX - box.left) / box.width) * 18) * 3_600_000;
-    const w = results[picked].daytime.windows.reduce((a, b) => (Math.abs(b.start + WINDOW / 2 - t) < Math.abs(a.start + WINDOW / 2 - t) ? b : a));
-    document.getElementById('readout').textContent = `${clock(w.start)}: ${Math.round(w.bpm)} bpm while still, stress ${Math.round(w.score)}`;
-  }
-});
+  },
+  sent() { data.sentAt = Date.now(); save(); },
+};
+const ANY = Object.keys(taps).map((name) => `[data-${name}]`).join();
+
+function tap(event) {
+  const target = event.target.closest(ANY);
+  if (!target || target.disabled) return;
+  const name = Object.keys(taps).find((n) => n in target.dataset);
+  const value = target.dataset[name];
+  taps[name](value);
+  // The page was drawn again, so give the focus back to the same control.
+  if (name !== 'do') [...app.querySelectorAll(`[data-${name}]`)].find((x) => x.dataset[name] === value && x.tabIndex >= 0)?.focus({ preventScroll: true });
+}
+app.addEventListener('click', tap);
 app.addEventListener('keydown', (event) => {
-  if ((event.key === 'Enter' || event.key === ' ') && event.target.dataset?.day) { event.preventDefault(); pickDay(event.target); }
+  if (event.key === 'Escape' && ui.sheet) actions.sheet();
+  else if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('rect[tabindex]')) { event.preventDefault(); tap(event); }
 });
 
 // The Scriptable widget's sign-in also comes back to this page. It is only
@@ -423,13 +269,13 @@ app.addEventListener('keydown', (event) => {
 function widgetAnswer(answer) {
   if (!answer?.state.startsWith('widget-')) return false;
   const pass = ['code', 'state', 'error'].filter((k) => answer[k]).map((k) => `${k}=${encodeURIComponent(answer[k])}`).join('&');
-  app.innerHTML = `<header><h1>One last step</h1></header><section><p>Google is done. Go back to Scriptable to finish your widget.</p>
+  app.innerHTML = `<div class="heading"><h1>One last step</h1></div><section><p>Google is done. Go back to Scriptable to finish your widget.</p>
     <a class="button main" href="scriptable:///run/Stress%20Widget?${esc(pass)}">Open Scriptable</a></section>`;
   return true;
 }
 
 function showCode(code) {
-  app.innerHTML = `<header><h1>Almost done</h1></header><section><p>Google is done, but your iPhone opened this in a separate window. Copy the code, open <b>Stress</b> from your Home Screen and paste it there within a few minutes.</p>
+  app.innerHTML = `<div class="heading"><h1>Almost done</h1></div><section><p>Google is done, but your iPhone opened this in a separate window. Copy the code, open <b>Stress</b> from your Home Screen and paste it there within a few minutes.</p>
     <button class="main" id="hand">Copy the code</button><p class="soft" id="handed" aria-live="polite"></p></section>`;
   document.getElementById('hand').addEventListener('click', async () => {
     let text = 'Copied. Now open Stress from your Home Screen and paste it under “Finish signing in”.';
@@ -441,7 +287,7 @@ function showCode(code) {
 /** Coming back to the app: take over what another window did, then update. */
 function resume() {
   if (demo || busy || document.visibilityState === 'hidden') return;
-  if (stored() !== drawn) { data = load(); compute(); render(); }
+  if (stored() !== drawn || drawnOn !== today()) { data = load(); compute(); render({ keep: true }); }
   if (staysSignedIn() && Date.now() - (data.syncedAt ?? 0) > 15 * 60_000) runSync();
 }
 
