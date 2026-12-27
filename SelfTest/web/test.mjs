@@ -348,7 +348,7 @@ check(ageText(sample()).includes('Pulse and steps count half') && !ageText(unfit
 const nights = (...hours) => Object.fromEntries(hours.map((h, i) => [`2026-01-0${i + 1}`, { sleeps: h ? [{ start: 0, end: 1, asleep: h * 60, main: true }] : [] }]));
 check([13, 14, 17, 18, 24, 64, 65, '', undefined, 0].map((age) => sleepNeed(age) / 60).join() === '10,9,9,8,8,8,7.5,8,8,8', 'The sleep need is the middle of the recommended hours for each age');
 const debts = (...hours) => Object.values(sleepBalance(nights(...hours), 24)).map((b) => +(b.debt / 60).toFixed(2));
-check(String(debts(7, 8, 10)) === '1,1,0' && String(debts(4.5, 2, 9)) === '3.5,5,4' && String(debts(7, 0, 7)) === '1,2' && sleepBalance(nights(7), 65)['2026-01-01'].debt === 30 && Math.abs(sleepBalance(nights(6, 8), 24)['2026-01-02'].share - 800 / 8.6) < 1e-9, 'Sleep debt grows with short nights, is paid back by long ones, and stops at 5 h');
+check(String(debts(7, 8, 10)) === '1,1,0' && String(debts(4.5, 2, 9)) === '3.5,9.5,8.5' && String(debts(4, 4, 4).at(-1)) === '12' && String(debts(10, 7, 7)) === '0,0,0' && debts(...Array(9).fill(7)).at(-1) === 9 && Math.abs(sleepBalance(nights(2, 2, 8), 24)['2026-01-03'].share - 800 / 9.5) < 1e-9 && String(debts(7, 0, 7)) === '1,2' && sleepBalance(nights(7), 65)['2026-01-01'].debt === 30 && Math.abs(sleepBalance(nights(6, 8), 24)['2026-01-02'].share - 800 / 8.6) < 1e-9, 'Sleep debt grows with short nights and is paid back by long ones, and at most 1.5 h of it count for the score');
 const rested = sample();
 Object.values(rested.days).forEach((d, i) => d.sleeps.forEach((n) => { n.asleep = i % 9 < 4 ? 400 : 510; }));
 rested.age = '24';
@@ -358,18 +358,34 @@ const [byDay, debtCard] = Object.values(cards(rested, { metric: 'sleep' }));
 check(/Average sleep \d\.\d h/.test(byDay) && !byDay.includes('The band is') && !byDay.includes('Sleep debt'), 'The sleep chart gives the average in plain words');
 check(debtCard.includes(`${(owed / 60).toFixed(1)} h`) && /Slept \d\.\d h\s*Needed \d\.\d h/.test(debtCard) && ['stress', 'hrv', 'rhr'].every((metric) => Object.keys(cards(rested, { metric })).join() === 'Day by day,Sleep debt'), 'Sleep debt has its own card below the day by day chart');
 // What the card shows has to add up: debt of the day before + needed - slept = debt.
-const account = Object.keys(rested.days).slice(-14).map((pick) => cards(rested, { pick })['Sleep debt'].match(/([\d.]+)(\+?) h\s*Slept ([\d.]+) h\s*Needed ([\d.]+) h/)).map((m) => ({ debt: +m[1], full: m[2] === '+', slept: +m[3], need: +m[4] }));
-check(account.length === 14 && account.every((n, i) => n.need === 8 && (!i || Math.abs(Math.min(Math.max(account[i - 1].debt + n.need - n.slept, 0), 5) - n.debt) < 0.16)), `Sleep debt adds up from the numbers shown (${account.map((n) => n.debt).join(' ')})`);
+const account = Object.keys(rested.days).slice(-14).map((pick) => cards(rested, { pick })['Sleep debt'].match(/([\d.]+) h\s*Slept ([\d.]+) h\s*Needed ([\d.]+) h/)).map((m) => ({ debt: +m[1], slept: +m[2], need: +m[3] }));
+const listed = (view) => {
+  const table = shows(rested, { nights: 'on', ...view }).match(/<table class="nights">.*?<\/table>/s)[0];
+  const minutes = (text) => (/^−/.test(text) ? -1 : 1) * ((text.match(/(\d+)h/)?.[1] ?? 0) * 60 + Number(text.match(/(\d+)m/)?.[1] ?? 0));
+  const rows = [...table.matchAll(/<th scope="row">([^<]+)<\/th><td>([^<]+)<\/td><td(?: class="\w*")?>([^<]+)<\/td>/g)].map((m) => ({ night: m[1], slept: minutes(m[2]), owed: minutes(m[3]) }));
+  return { rows: rows.slice(0, -1), total: rows.at(-1) };
+};
+const sum = (list) => list.reduce((a, v) => a + v, 0);
+const lists = Object.keys(rested.days).slice(-14).map((pick) => listed({ tab: 'trends', pick }));
+check(lists.every(({ rows, total }, i) => rows.length === Math.min(12 + i, 14) && total.night === `${rows.length} nights` && account[i].need === 8 && (total.owed / 60).toFixed(1) === account[i].debt.toFixed(1) && (rows[0].slept / 60).toFixed(1) === account[i].slept.toFixed(1)
+  && rows.every((n) => n.owed === 480 - n.slept) && sum(rows.map((n) => n.slept)) === total.slept && Math.max(sum(rows.map((n) => n.owed)), 0) === total.owed), `The nights listed add up to the sleep debt shown, to the minute (${account.map((n) => n.debt).join(' ')})`);
+check(JSON.stringify(listed({})) === JSON.stringify(lists.at(-1)) && !shows(rested).includes('class="nights"') && !shows(rested, { tab: 'trends' }).includes('class="nights"'), 'The nights open on Today as well, and are closed at first');
 const ageless = { ...rested, age: '' };
 const how = plain(shows(rested, { tab: 'score', how: 'debt' }));
-check(debtCard.includes('At 24, you need 8 h a night') && plain(shows(rested)).includes('At 24, you need 8 h a night') && cards(ageless)['Sleep debt'].includes('Adults need 8 h a night') && cards(ageless)['Sleep debt'].includes('add your age') && how.includes('7 to 9 h at 24') && how.includes('+ 8 h − sleep') && cards({ ...rested, age: '70' })['Sleep debt'].includes('At 70, you need 7.5 h'), 'Sleep debt says what is needed at the age entered');
+check(debtCard.includes('At 24, you need 8 h a night') && plain(shows(rested)).includes('At 24, you need 8 h a night') && cards(ageless)['Sleep debt'].includes('Adults need 8 h a night') && cards(ageless)['Sleep debt'].includes('add your age') && how.includes('7 to 9 h at 24') && /14 × 8h − \d+h( \d+m)? = \d+h( \d+m)?/.test(how) && cards({ ...rested, age: '70' })['Sleep debt'].includes('At 70, you need 7.5 h'), 'Sleep debt says what is needed at the age entered');
 const tired = sample();
 for (const d of Object.values(tired.days)) for (const n of d.sleeps) n.asleep = 300;
 const awake = sample();
 for (const d of Object.values(awake.days)) d.sleeps = [];
 const missed = sample();
 missed.days[TODAY].sleeps = [];
-check(cards(tired)['Sleep debt'].includes('5+ h') && !cards(awake)['Sleep debt'] && cards(missed)['Sleep debt'].includes('No sleep reading') && plain(shows(rested)).includes('Sleep debt'), 'Sleep debt says when it is at its limit or has no reading');
+check(cards(tired)['Sleep debt'].includes('42.0 h') && !cards(awake)['Sleep debt'] && cards(missed)['Sleep debt'].includes('No sleep reading') && plain(shows(rested)).includes('Sleep debt'), 'Sleep debt shows every hour owed, and says when there is no reading');
+const { ageOn } = await import('../../web/personal.mjs');
+check([['2002-12-27', 24], ['2002-12-28', 23], ['2002-01-01', 24], ['2004-02-29', 22], ['2026-12-28', null], ['1900-01-01', null], ['', null], [undefined, null], ['27.12.2002', null]].every(([born, age]) => ageOn(born, '2026-12-27') === age)
+  && ageOn('2004-02-29', '2027-02-28') === 22 && ageOn('2004-02-29', '2027-03-01') === 23, 'The age follows from the birthday, and changes on the day');
+const fields = (birthday, data = {}) => shows({ ...sample(), birthday, ...data }, { tab: 'score', row: 'about' });
+check(/id="age"[^>]*readonly/.test(fields('2002-03-04')) && fields('2002-03-04').includes('value="2002-03-04"') && !/id="age"[^>]*readonly/.test(fields('')) && !fields('').includes('undefined')
+  && fields('').indexOf('id="birthday"') > fields('').indexOf('id="age"') && shows({ ...sample(), age: '' }, { tab: 'body' }).includes('id="body-birthday"'), 'The birthday is below the age, which it then decides');
 const calm = glow(20);
 check(String(glow(35)) === String(calm) && calm[0].includes('#93ad62 100%') && glow(85)[0].includes('#b9655c 100%') && glow(100)[0] === glow(85)[0] && String(glow(null)) === String(glow(50)) && glow(50)[0].includes(' 0%'), 'The background goes from green over neutral to a soft red');
 const felt = (view) => mood(screen(rested, view));

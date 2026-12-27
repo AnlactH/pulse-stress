@@ -158,22 +158,33 @@ export function sleepRange(age) {
 /** The middle of that range, in minutes. */
 export const sleepNeed = (age) => mean(sleepRange(age)) * 60;
 
+const asleep = (day) => (day?.sleeps ?? []).reduce((a, s) => a + s.asleep, 0);
+const DEBT_NIGHTS = 14;
+
+/** The nights with a reading among the last 14, as {date, slept, missing} in minutes. Extra sleep is a negative `missing`. */
+export function debtNights(days, key, age) {
+  const need = sleepNeed(age);
+  return Array.from({ length: DEBT_NIGHTS }, (_, i) => addDays(key, i - DEBT_NIGHTS + 1))
+    .map((date) => ({ date, slept: Math.round(asleep(days[date])) }))
+    .filter((n) => n.slept > 0)
+    .map((n) => ({ ...n, missing: need - n.slept }));
+}
+/** What these nights add up to. More sleep than needed is no debt. */
+export const debtOf = (nights) => Math.max(nights.reduce((a, n) => a + n.missing, 0), 0);
+
 /**
- * Sleep debt, in minutes, after each night with sleep: what is missing from the need
- * at this age, added up. Longer nights pay it back, and it stops at 5 h.
+ * Sleep need and sleep debt, in minutes, for each night with sleep.
  * @returns day key -> {base, extra, share, debt}. `base` is the need at this age and `extra`
- *   30% of the debt from before. `share` is the sleep as a percentage of both.
+ *   30% of the debt from before, of which 5 h count. `share` is the sleep as a percentage of both.
  */
 export function sleepBalance(days, age) {
   const base = sleepNeed(age);
   const result = {};
-  let debt = 0;
   for (const key of Object.keys(days).sort()) {
-    const slept = (days[key].sleeps ?? []).reduce((a, s) => a + s.asleep, 0);
-    if (slept <= 0) continue;
-    const extra = debt * 0.3;
-    debt = Math.min(Math.max(debt + base - slept, 0), 300);
-    result[key] = { base, extra, share: Math.min(100, (slept / (base + extra)) * 100), debt };
+    const nights = debtNights(days, key, age);
+    if (nights.at(-1)?.date !== key) continue;
+    const extra = Math.min(debtOf(nights.slice(0, -1)), 300) * 0.3;
+    result[key] = { base, extra, share: Math.min(100, (nights.at(-1).slept / (base + extra)) * 100), debt: debtOf(nights) };
   }
   return result;
 }

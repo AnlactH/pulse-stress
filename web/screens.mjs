@@ -1,6 +1,6 @@
 // The four screens and what surrounds them. Everything here only turns the state into
 // HTML, so it can be tested without a browser. Taps are handled in app.mjs.
-import { SIGNALS, addDays, agreement, dayKey, dayStart, levelOf, mean, measuredAt, nightReading, nightValue, percentile, sd, sleepBalance, sleepNeed, sleepRange } from './engine.mjs';
+import { SIGNALS, addDays, agreement, dayKey, dayStart, debtNights, debtOf, levelOf, mean, measuredAt, nightReading, nightValue, percentile, sd, sleepBalance, sleepNeed, sleepRange } from './engine.mjs';
 import { awaitingCode, redirectURI, secret, staysSignedIn } from './health.mjs';
 import { AGE_DAYS, AGE_SETTLED, NEED, bodyAge } from './personal.mjs';
 import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, tip } from './draw.mjs';
@@ -188,18 +188,28 @@ function pulse(s) {
 }
 
 const inHours = (minutes) => `${(minutes / 60).toFixed(1)} h`;
-/** The debt stops counting at 5 hours, so the real one may be larger. */
-const debtHours = (minutes) => (minutes >= 300 ? '5+' : (minutes / 60).toFixed(1));
 
 const hasAge = (s) => s.data.age >= 1 && s.data.age <= 110;
 /** 480 -> "8 h", 450 -> "7.5 h" */
 const neat = (minutes) => `${+(minutes / 60).toFixed(1)} h`;
+/** 384 -> "6h 24m" */
+const exact = (minutes) => [Math.floor(minutes / 60) && `${Math.floor(minutes / 60)}h`, (minutes % 60 || minutes < 60) && `${minutes % 60}m`].filter(Boolean).join(' ');
 const needs = (s) => `${hasAge(s) ? `At ${esc(s.data.age)}, you` : 'Adults'} need ${neat(sleepNeed(s.data.age))} a night`;
+
+/** What each night added to the debt of a day, the newest first. */
+function nightByNight(s, key) {
+  const nights = debtNights(s.data.days, key, s.data.age);
+  const rows = nights.map(({ date: k, slept, missing }) => `<tr><th scope="row">${dayName(k, { weekday: 'short', month: 'short', day: 'numeric' })}</th><td>${exact(slept)}</td><td class="${missing > 0 ? 'more' : missing < 0 ? 'less' : ''}">${missing > 0 ? '+' : missing < 0 ? '−' : ''}${exact(Math.abs(missing))}</td></tr>`).reverse();
+  return `<table class="nights"><thead><tr><th scope="col">Night</th><th scope="col">Slept</th><th scope="col">Owed</th></tr></thead><tbody>${rows.join('')}</tbody>
+    <tfoot><tr><th scope="row">${plural(nights.length, 'night')}</th><td>${exact(nights.reduce((a, n) => a + n.slept, 0))}</td><td>${exact(debtOf(nights))}</td></tr></tfoot></table>
+    <p class="soft">Your last 14 nights count, and older ones drop out. Longer nights pay the debt back.</p>`;
+}
 
 function sleepDebt(s) {
   const night = sleepBalance(s.data.days, s.data.age)[s.ui.picked];
   if (!night) return '';
-  return `<section class="slim"><h2><span class="badge">${icon('bed')}</span><span>Sleep debt<br><small class="soft">${needs(s)}</small></span></h2><span class="mid">${night.debt < 3 ? 'None' : `${debtHours(night.debt)}<small class="soft"> h</small>`}</span></section>`;
+  const open = s.ui.nights === 'on';
+  return `<section class="debt"><button data-nights="on" aria-expanded="${open}"><h2><span class="badge">${icon('bed')}</span><span>Sleep debt<br><small class="soft">${needs(s)}</small></span></h2><span class="mid">${night.debt < 3 ? 'None' : `${(night.debt / 60).toFixed(1)}<small class="soft"> h</small>`}</span>${icon('down')}</button>${open ? nightByNight(s, s.ui.picked) : ''}</section>`;
 }
 
 const ROW = 52;
@@ -331,25 +341,27 @@ function dayByDay(s) {
     <div class="line"><span class="soft">${signal ? average : 'The line is your normal, 50'}</span><button class="small" data-do="openDay">Open day ${icon('right')}</button></div>`);
 }
 
-/** Sleep debt after each night as columns of dots. A row is 20 minutes, so that 15 rows are the most it counts. */
+/** Sleep debt after each night as columns of dots. A row is 20 minutes, or more if the largest debt needs over 15 rows. */
 function debtByDay(s) {
   const nights = sleepBalance(s.data.days, s.data.age);
   if (!Object.keys(nights).length) return '';
   const { count, keys, at, width, highlight, label } = across(s);
   const wide = count === 14 ? 4 : 2;
   const [ground, left, chosen] = [[], [], []];
+  const most = Math.max(...keys.map((k) => nights[k]?.debt ?? 0));
+  const step = [20, 30, 40, 60, 90, 120, 240].find((v) => most / v <= 15) ?? 480;
   keys.forEach((k, i) => {
     if (!nights[k]) return;
-    const rows = Math.round(nights[k].debt / 20);
+    const rows = Math.round(nights[k].debt / step);
     const into = !rows ? ground : k === at ? chosen : left;
     for (let c = 0; c < wide; c++) for (let r = 0; r < Math.max(rows, 1); r++) into.push([(i + 0.5) * width + (c - (wide - 1) / 2) * 4.25, 70 - r * 4.25]);
   });
   const night = nights[at];
-  const hit = (k, i) => `<rect class="hit" data-debt="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${nights[k] ? `sleep debt ${debtHours(nights[k].debt)} h` : 'no reading'}" x="${f1(i * width)}" y="0" width="${f1(width)}" height="95"/>`;
+  const hit = (k, i) => `<rect class="hit" data-debt="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${nights[k] ? `sleep debt ${inHours(nights[k].debt)}` : 'no reading'}" x="${f1(i * width)}" y="0" width="${f1(width)}" height="95"/>`;
   return card('bed', 'Sleep debt', `<span class="when">${dayName(at, { weekday: 'short', month: 'short', day: 'numeric' })}</span>`, `
-    <div class="line end"><span><span class="big">${night ? debtHours(night.debt) : '–'}</span><span class="of"> h</span></span><span class="soft right">${night ? `Slept ${nightValue(s.data.days[at], 'sleep').toFixed(1)} h<br>Needed ${inHours(night.base)}` : 'No sleep reading'}</span></div>
+    <div class="line end"><span><span class="big">${night ? (night.debt / 60).toFixed(1) : '–'}</span><span class="of"> h</span></span><span class="soft right">${night ? `Slept ${nightValue(s.data.days[at], 'sleep').toFixed(1)} h<br>Needed ${inHours(night.base)}` : 'No sleep reading'}</span></div>
     <svg viewBox="0 0 306 95" role="group" aria-label="Sleep debt by day">${highlight(0, 95)}${dots(ground, 'var(--dim)', 1.7, 0.7)}${dots(left, 'var(--raised)', 3)}${dots(chosen, 'var(--pick)', 3)}${keys.map((k, i) => label(k, 89) + hit(k, i)).join('')}</svg>
-    <p class="soft">${needs(s)}. Short nights add to the debt, longer nights pay it back.${hasAge(s) ? '' : ' To fit it to you, add your age in Settings.'}</p>`);
+    <div class="line"><span class="soft">${needs(s)}.${hasAge(s) ? '' : ' To fit it to you, add your age in Settings.'}</span>${night ? `<button class="small" data-nights="on" aria-expanded="${s.ui.nights === 'on'}">Each night ${icon('down')}</button>` : ''}</div>${night && s.ui.nights === 'on' ? nightByNight(s, at) : ''}`);
 }
 
 function hours(s) {
@@ -400,14 +412,17 @@ const sexField = (s, id) => `<label>Sex (typical values differ)<select id="${id}
   .map(([v, name]) => `<option value="${v}"${v === s.data.sex ? ' selected' : ''}>${name}</option>`).join('')}</select></label>`;
 
 /** The whole years that are shown, so every screen says the same. */
+/** The age, and below it the birthday that keeps it right. */
+const ageFields = (s, form, min) => `<label>Your age<input id="${form}age" type="number" inputmode="numeric" min="${min}" max="110" value="${esc(s.data.age)}"${s.data.birthday ? ' readonly' : ''}></label>
+  <label>Your birthday (keeps your age up to date)<input id="${form}birthday" type="date" max="${today()}" value="${esc(s.data.birthday ?? '')}"></label>`;
 const shownAge = (s, r) => { const off = Math.round(Math.abs(r.delta)); return { off, age: Number(s.data.age) + Math.sign(r.delta) * off }; };
 
 function bodyScreen(s) {
   const r = bodyAge(s.data.days, s.data);
   if (r.status === 'profile') {
     return `${heading('How old is your body?', 'It compares your fitness, pulse, steps and sleep with what is typical for your age.')}
-      <section><label>Your age<input id="body-age" type="number" inputmode="numeric" min="18" max="110"></label>${sexField(s, 'body-sex')}
-      <button class="main" data-do="profile">Work out my body age</button><p class="soft">Both stay on this phone.</p></section>`;
+      <section>${ageFields(s, 'body-', 18)}${sexField(s, 'body-sex')}
+      <button class="main" data-do="profile">Work out my body age</button><p class="soft">All of it stays on this phone.</p></section>`;
   }
   if (r.status === 'young') return heading('Body age', 'The studies behind this only looked at adults, so there is no body age under 18.');
   if (r.status === 'learning') {
@@ -514,14 +529,10 @@ function how(s) {
   const nightNames = { hrv: 'HRV', rhr: 'resting pulse', sleep: 'sleep', resp: 'breathing', temp: 'skin' };
   const { status, have, before: was, after } = s.learned;
   const r = bodyAge(s.data.days, s.data);
-  const owed = Object.entries(sleepBalance(s.data.days, s.data.age));
-  const debt = owed.at(-1)?.[1].debt;
+  const lastNight = Object.keys(sleepBalance(s.data.days, s.data.age)).at(-1);
+  const counted = lastNight ? debtNights(s.data.days, lastNight, s.data.age) : [];
+  const debt = lastNight ? debtOf(counted) : null;
   const [low, high] = sleepRange(s.data.age);
-  let count = ''; // the latest night as an example, unless the debt stopped at 0 or 5 h
-  if (debt > 0 && debt < 300) {
-    const [a, b, c, d] = [owed.at(-2)?.[1].debt ?? 0, owed.at(-1)[1].base, nightValue(s.data.days[owed.at(-1)[0]], 'sleep') * 60, debt].map((v) => (v / 60).toFixed(1));
-    count = `<br>${a} + ${b} − ${c} ${(Number(a) + Number(b) - Number(c)).toFixed(1) === d ? '=' : '≈'} ${d}`;
-  }
   const signed = (v) => `${v < 0 ? '−' : '+'} ${Math.abs(v).toFixed(1)}`;
   const age = r.status === 'ready' ? shownAge(s, r).age : null;
   const rows = [
@@ -530,7 +541,7 @@ function how(s) {
     ['reading', 'Each reading', '0 to 100', 'distance = (today − usual) ÷ usual swing<br>score = 100 ÷ (1 + e<sup>−1.1 × distance</sup>)', 'Your usual scores 50. One normal swing worse scores 75, two score 90. For HRV and sleep, lower is worse. Nights compare with your last 30, days with your last 14.'],
     ['day', 'Day score', right(daytime), 'pulse − your usual at that time', 'Measured every 15 minutes while you are awake and still. Walking, workouts and naps are left out.'],
     ['night', 'Night score', right(night), Object.entries(percents(mix.signals)).map(([k, v]) => `${v}% ${nightNames[k]}`).join(' + '), 'Low HRV, short sleep, a high pulse, fast breathing and warm skin raise it. Sleep counts as the share you got of what you needed.'],
-    ['debt', 'Sleep debt', debt == null ? '–' : `${debtHours(debt)} h`, `debt = earlier debt + ${neat(sleepNeed(s.data.age))} − sleep${count}`, `Experts recommend ${low} to ${high} h ${hasAge(s) ? `at ${esc(s.data.age)}` : 'for adults'}. The middle counts as what you need. The debt stays between 0 and 5 h. For the night score, 30% of it is added to what you need.`],
+    ['debt', 'Sleep debt', debt == null ? '–' : inHours(debt), `debt = nights × ${neat(sleepNeed(s.data.age))} − sleep${debt > 0 ? `<br>${counted.length} × ${exact(sleepNeed(s.data.age))} − ${exact(counted.reduce((a, n) => a + n.slept, 0))} = ${exact(debt)}` : ''}`, `Experts recommend ${low} to ${high} h ${hasAge(s) ? `at ${esc(s.data.age)}` : 'for adults'}. The middle counts as what you need. Your last 14 nights count, and the debt never goes below 0. For the night score, 30% of it is added to what you need, 1.5 h at most.`],
     ['tuning', 'Tuning', status === 'learning' ? `${have.checkIns} of ${NEED.checkIns}` : tuned ? 'On' : 'Off', 'new weight = standard + what check-ins show',
       `Readings that follow how you feel count more (Bayesian ridge regression). It needs ${NEED.checkIns} check-ins over ${NEED.days} days, and is only used if it beats the standard on days it has not seen.${status === 'personal' ? ` Of two moments, it picked the more stressful one ${percent(after)} of the time, the standard ${percent(was)}.` : ''}`],
     ['age', 'Body age', age == null ? '–' : `About ${age}`, `years = 8 × log₂(risk)${age == null ? '' : `<br>${s.data.age} ${r.parts.filter((p) => !none(p.years)).map((p) => `${signed(p.years)} ${p.key}`).join(' ')}`}`, `The risk of dying doubles about every 8 years of age, so large studies let habits be turned into years. ${r.parts?.some((p) => p.key === 'fitness') === false ? 'Steps count half, because active people also have a lower pulse.' : 'Pulse and steps count half, because they overlap with fitness.'}`],
@@ -572,8 +583,8 @@ function settings(s) {
     ['google', 'Google Health', stays ? 'Connected' : 'Sign in every hour', `${stays ? '<p class="soft">Signed in. This page renews it by itself.</p>'
       : `<p>Google asks you to sign in again every hour. Add your client secret once and this page renews the sign-in by itself.</p>${secretField()}<button class="main" data-do="stay">Stay signed in</button><p class="soft">${secretHelp}</p>`}
       ${clientField(s)}<button data-do="saveClient">Save client ID</button>`],
-    ['about', 'Age and sex', s.data.age ? esc(s.data.age) : 'Not set', `<label>Your age<input id="age" type="number" inputmode="numeric" min="10" max="110" value="${esc(s.data.age)}"></label>${sexField(s, 'sex')}<button class="main" data-do="saveAbout">Save</button>
-      <p class="soft">Used to tell exercise from stress, and for your body age.</p>`],
+    ['about', 'Age and sex', s.data.age ? esc(s.data.age) : 'Not set', `${ageFields(s, '', 10)}${sexField(s, 'sex')}<button class="main" data-do="saveAbout">Save</button>
+      <p class="soft">Used to tell exercise from stress, and for your sleep debt and body age. It stays on this phone.</p>`],
     ['widget', 'Widget', s.data.sentAt ? `Sent ${date(dayKey(s.data.sentAt), { month: 'short', day: 'numeric' })}` : '', `${s.learned.mix || s.data.sentAt ? `<p class="soft">The widget keeps the formula you last sent.</p><a class="button main" data-sent href="scriptable:///run/Stress%20Widget?mix=${encodeURIComponent(mix)}">Send my formula to the widget</a>` : ''}
       <a class="button" href="widget.html">Set up the Home Screen widget</a>${stays ? '<button data-do="copySecret">Copy client secret for the widget</button>' : ''}`],
     ['data', 'Your data', 'On this phone', '<p class="soft">Your readings go straight from Google to this phone and stay here.</p><button data-do="wipe">Delete everything on this phone</button>'],

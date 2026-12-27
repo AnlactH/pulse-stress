@@ -118,6 +118,13 @@ export function learnMix(checkIns, results) {
   return { status: 'personal', have, before, after, mix: { day: w[0], signals } };
 }
 
+/** Age in whole years on a day, or null if that can't be someone's birthday. */
+export function ageOn(birthday, day) {
+  if (!/^\d{4}-\d\d-\d\d$/.test(birthday ?? '')) return null;
+  const years = day.slice(0, 4) - birthday.slice(0, 4) - (day.slice(5) < birthday.slice(5) ? 1 : 0);
+  return years >= 1 && years <= 110 ? years : null;
+}
+
 // MARK: Body age
 //
 // Your real age, plus or minus the years that your habits and fitness are worth. In large
