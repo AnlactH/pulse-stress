@@ -25,6 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: node SelfTest/web/test.mjs
+      - run: node SelfTest/web/screens-test.mjs
+      - run: node SelfTest/web/accuracy.mjs
       - run: node SelfTest/web/widget-test.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

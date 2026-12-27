@@ -1,9 +1,8 @@
-// Same scenarios as the "Stress engine" section of the Swift self-tests, plus
-// a sync against a fake Google Health API. Run: node SelfTest/web/test.mjs
-import { readFileSync } from 'node:fs';
-import { addDays, agreement, analyze, dayKey, dayStart, heartMinutes, levelOf, measuredAt, restWindows, sleepBalance, sleepNeed, sleepPerformance } from '../../web/engine.mjs';
-import { AGE_DAYS, NEED, bodyAge, learnMix, typicalFitness } from '../../web/personal.mjs';
-import { fakeHealth } from './fake-health.mjs';
+// The stress scoring, a sync against a fake Google Health API and the sign-in. The screens are in
+// screens-test.mjs, and accuracy.mjs measures how accurate the scores are. Run: node SelfTest/web/test.mjs
+import { SIGNALS, addDays, agreement, analyze, combine, dayKey, dayOf, dayStart, heartMinutes, measuredAt, momentAt, normal, restWindows, scoreOf, sitting, swing, wakingDay } from '../../web/engine.mjs';
+import { AGE_DAYS, AGE_WEEKS, NEED, fitnessAge, fitnessTrend, learnMix, typicalFitness } from '../../web/personal.mjs';
+import { fake, fakeHealth } from './fake-health.mjs';
 
 let failures = 0;
 const check = (ok, name) => { console.log(`${ok ? '✓' : '✗'} ${name}`); if (!ok) failures++; };
@@ -44,22 +43,87 @@ check(calm.daytime.episodes.length === 0, 'Calm day has no episode');
 const tense = result(record(KEY, 40, 62, bump(14, 15.5, 20)));
 check(tense.night.score > 90, 'Low HRV and high resting HR give a high night score');
 check(tense.daytime.episodes.length === 1 && tense.daytime.episodes[0].end - tense.daytime.episodes[0].start === 90 * M, 'One 90-minute episode');
-check(near(tense.daytime.score, 74.7, 0.5), `Episode day scores 74.7, as in the reference (${tense.daytime.score.toFixed(1)})`);
+check(tense.daytime.score > 65 && tense.daytime.score < 80, `90 stressful minutes raise the day (${tense.daytime.score.toFixed(1)})`);
 const blip = result(record(KEY, 60, 55, bump(14, 14.5, 20)));
-check(blip.daytime.episodes.length === 0 && near(blip.daytime.score, 58.9, 0.5), '30 minutes are no episode, day scores 58.9');
+check(blip.daytime.episodes.length === 0 && blip.daytime.score > 50 && blip.daytime.score < tense.daytime.score, `30 minutes are no episode, and raise it less (${blip.daytime.score.toFixed(1)})`);
 check(result(record(KEY, 75, 50)).night.score < 10, 'Good night scores low');
-check(near(result(record(KEY, 60, 55, (h) => (h >= 7 ? 8 : 0))).daytime.score, 98.8, 0.5), 'Raised all day scores 98.8');
+check(result(record(KEY, 60, 55, (h) => (h >= 7 ? 8 : 0))).daytime.score > 95, 'Raised all day scores high');
 const rhythm = (h) => (h >= 7 ? h * 0.6 : 0);
 const noon = run([...Array.from({ length: 10 }, (_, i) => record(addDays('2026-06-01', i), 60, 55, rhythm)), record(KEY, 60, 55, rhythm, { until: 720 })])[KEY];
 check(near(noon.daytime.score, 50, 3), 'Unfinished day with a normal rhythm scores about 50 at noon');
 const yoga = record(KEY, 60, 55, bump(14, 15.5, 20), { workouts: [{ start: dayStart(KEY) + 14 * H, end: dayStart(KEY) + 14.75 * H }] });
-check(result(yoga).daytime.episodes.length === 0, 'Workout and the hour after it are not stress');
+check(result(yoga).daytime.episodes.length === 0, 'A workout and the time until the pulse settles are not stress');
 const early = result(record(KEY, 60, 55), 4);
 check(early.daytime.status === 'calibrating' && early.daytime.days === 4 && early.score === null, 'Four earlier days: still learning');
 check(measuredAt(dayStart(KEY) + 15 * H, { [KEY]: tense }) > 90, 'Check-in during the episode has a high measured score');
 const felt = (level, scores) => scores.map((score) => ({ level, score }));
 check(agreement([...felt(5, [80, 85, 90, 82, 88]), ...felt(1, [45, 50, 40, 48, 52])]).matches === true, 'Clear difference: score matches the feeling');
 check(agreement(felt(5, [80, 85, 90, 82, 88])) === null, 'One group only: no statement');
+
+// MARK: The formulas
+
+const list = (n, v) => Array.from({ length: n }, (_, i) => (typeof v === 'function' ? v(i) : v));
+check(near(swing([50, 52], 3), Math.sqrt(((5.6 * 9 + 2) / 6.6) * 1.5), 1e-9) && swing(list(30, (i) => (i % 2) * 10), 2) > 5 && near(swing(list(5, 50), 3), Math.sqrt((5 / 9) * 9 * 1.2), 1e-9), 'With few nights the swing is close to the typical one, with many it is the own one');
+{
+  const nights = (n) => Object.fromEntries(list(n + 1, (i) => addDays('2026-06-01', i)).map((date, i) => [date, { date, hrv: 50 + (i * 7) % 11, rhr: 60 + (i * 5) % 6, resp: 14 + (i % 4) / 2, temp: 34 + (i % 5) / 5, sleeps: [], workouts: [] }]));
+  const total = (n) => { const days = nights(n); return analyze(days, Object.fromEntries(Object.keys(days).map((k, i) => [k, 80 + (i * 3) % 17])))[addDays('2026-06-01', n)].score; };
+  const before = [total(10), total(30)];
+  const typical = Object.values(SIGNALS).map((s) => s.typical);
+  Object.values(SIGNALS).forEach((s) => { s.typical *= 3; });
+  const after = [total(10), total(30)];
+  Object.values(SIGNALS).forEach((s, i) => { s.typical = typical[i]; });
+  check(before[0] !== after[0] && before[1] === after[1], 'After 30 nights, what is typical for other people changes nothing');
+}
+check(normal(list(20, 60), 30) === 60 && normal([...list(60, 60), ...list(30, 70)], 30) === 65 && near(normal([...list(15, 60), ...list(30, 70)], 30), 67.5, 1e-9) && normal([...list(60, 0), ...list(60, 60), ...list(30, 70)], 30) === 65, 'Older nights pull what is normal back, up to halfway');
+check(near(combine([[1, 1]]), 1, 1e-9) && near(combine([[1, 0.5], [1, 0.5]]), 1 / Math.sqrt(0.65), 1e-9) && near(combine([[2, 0.9], [-1, 0.3]]), combine([[2, 3], [-1, 1]]), 1e-9) && combine([[1, 0.5], [-1, 0.5]]) === 0, 'Two signs of stress count for more than one, opposite ones even out');
+check(near(calm.share, 0.5, 1e-9) && near(result(record(KEY, 60, 55, () => 0, { until: 10.5 * 60 })).share, (0.5 * 12) / 24, 1e-9), 'After 3 hours at rest, the day counts for half of its weight');
+check(near(tense.z, combine([[tense.daytime.z, 0.5], [tense.night.z, 0.5]]), 1e-9) && near(tense.score, scoreOf(tense.z), 1e-9) && near(tense.night.z, combine(tense.night.components.map((c) => [c.z, { hrv: 0.4, rhr: 0.25, sleep: 0.2, resp: 0.1, temp: 0.05 }[c.signal]])), 1e-9), 'The total is made from distances, not from scores');
+
+// MARK: Signs of an illness
+
+{
+  const nights = analyze(Object.fromEntries(list(30, (i) => { const date = addDays(KEY, i - 29); const last = i === 29; return [date, { date, hrv: 60 + (i % 3), rhr: 55 + (i % 3), resp: 14 + ((i + 1) % 3) * 0.3, temp: 34 + ((i + 2) % 3) * 0.2, ...(last && { rhr: 60, resp: 15.6, temp: 35 }) }]; })), {});
+  check(nights[KEY].night.sick && !Object.values(nights).slice(0, -1).some((r) => r.night.sick), 'Temperature, breathing and pulse all up look like an illness');
+  const without = (change) => { const days = Object.fromEntries(list(30, (i) => { const date = addDays(KEY, i - 29); return [date, { date, hrv: 60 + (i % 3), rhr: 55 + (i % 3), resp: 14 + (i % 3) * 0.3, temp: 34 + (i % 3) * 0.2, ...(i === 29 && { rhr: 60, resp: 15.6, temp: 35, ...change }) }]; })); return analyze(days, {})[KEY].night.sick; };
+  check(!without({ temp: 34.2 }) && !without({ resp: 14.3 }) && !without({ rhr: 56 }) && !without({ temp: undefined }) && !without({ hrv: undefined, rhr: undefined }), 'Two of the three are not enough, and neither is a missing reading');
+}
+
+// MARK: From waking up to falling asleep
+
+{
+  const night = (key, from, to) => ({ date: key, rhr: 55, sleeps: [{ start: dayStart(key) + from * H, end: dayStart(key) + to * H, asleep: 420, main: true }], workouts: [] });
+  const next = addDays(KEY, 1);
+  const beats = (bpm) => list(48 * 60, (m) => [dayStart(KEY) + m * M, bpm(m / 60)]);
+  const day = night(KEY, -1, 7);
+  const windows = (later, bpm = () => 70, workouts = [], still = []) => restWindows({ ...day, workouts }, later, beats(bpm), [[dayStart(KEY), 0]], 187, still);
+  const late = windows(night(next, 1.5, 9));
+  check(late.at(-1).slot === 101 && late[0].slot === 30, 'A day goes on after midnight until falling asleep');
+  check(windows(night(next, -1.5, 7)).at(-1).slot === 89 && windows(undefined).at(-1).slot === 87, 'It ends before midnight for early sleepers, and at 22:00 when the next night is unknown');
+  const days = { [KEY]: day, [next]: night(next, 1.5, 9) };
+  const at = (key, hour) => dayStart(key) + hour * H;
+  check(dayOf(at(next, 0.7), days) === KEY && dayOf(at(next, 10), days) === next && dayOf(at(KEY, 1), days) === KEY && dayOf(at(next, 0.7), {}) === KEY && dayOf(at(next, 4.1), {}) === next && dayOf(at(next, 3), { [next]: night(next, -3, 2.8) }) === next, 'Moments after midnight belong to the day before, until sleep or 4:00');
+  check(wakingDay(at(next, 3.9)) === KEY && wakingDay(at(next, 4)) === next, 'At 4:00 a new day begins');
+  const scored = { [KEY]: { daytime: { windows: late.map((w) => ({ ...w, z: 1, score: 75 })) } }, [next]: { daytime: { windows: [] } } };
+  check(near(measuredAt(at(next, 0.7), scored), 75, 1e-9) && momentAt(at(next, 0.7), scored).date === KEY && measuredAt(at(next, 5), scored) === null, 'A check-in after midnight counts, for the day before');
+
+  // Sitting: from 8:00 to 14:00 and from 16:00 to 20:00. In between and later, pulse 85 without any steps.
+  const sat = [[at(KEY, 8), at(KEY, 14)], [at(KEY, 16), at(KEY, 20)]];
+  const seated = windows(night(next, -1, 7), (h) => (h >= 14 && h < 16 ? 85 : 70), [], sat);
+  check(!seated.some((w) => w.bpm > 70 || w.slot < 32) && seated.some((w) => w.slot === 55) && seated.some((w) => w.slot === 64), 'Time on the feet without steps is left out');
+  check(seated.some((w) => w.slot >= 88), 'After the last known sitting time, only steps count');
+  check(windows(night(next, -1, 7), () => 70, [], [[at(KEY, 21), at(KEY, 22.5)]]).length === windows(night(next, -1, 7)).length, 'Sitting times that cover almost nothing are not believed');
+  const nap = { ...day, sleeps: [...day.sleeps, { start: at(KEY, 13), end: at(KEY, 13.5), asleep: 25 }] };
+  check(sitting(nap, night(next, -5, 7), [[at(KEY, 5), at(KEY, 14)], ...sat.slice(1)]) === (6.5 + 3) * 60 && sitting(day, undefined, []) === null && sitting({ ...day, sleeps: [] }, undefined, sat) === null, 'Sitting is counted from waking up to falling asleep, without naps');
+
+  // Workouts: until when is it left out, in hours of the day?
+  const back = (extra) => {
+    const rest = windows(night(next, 1.5, 9), (h) => 70 + (h < 18.5 ? 0 : extra(h - 18.5)), [{ start: at(KEY, 17), end: at(KEY, 18.5) }]);
+    check(rest.every((w) => w.slot < 68 || w.slot >= 76), 'A workout and the half hour after it never count');
+    return rest.find((w) => w.slot >= 68).slot / 4;
+  };
+  const [easy, hard, stuck] = [back(() => 0), back((h) => 24 * 0.5 ** (h / 0.75)), back(() => 20)];
+  check(easy === 19 && hard > 20 && hard < 21 && stuck === 21.5, `After a workout the day goes on when the pulse has settled (${easy}, ${hard}, at the latest ${stuck})`);
+}
 
 // MARK: Personal mix
 
@@ -71,9 +135,9 @@ const scored = (mix) => {
 };
 const plain = scored();
 const same = scored({ day: 0.5, signals: { hrv: 0.4, rhr: 0.25, sleep: 0.2, resp: 0.1, temp: 0.05 } });
-check(near(plain.score, (plain.night.score + plain.daytime.score) / 2, 1e-9) && near(same.score, plain.score, 1e-9), 'Standard weights give the standard score');
+check(near(plain.z, combine([[plain.daytime.z, 0.5], [plain.night.z, 0.5]]), 1e-9) && near(same.score, plain.score, 1e-9), 'Standard weights give the standard score');
 const nightly = scored({ day: 0.2, signals: { hrv: 0.4, rhr: 0.25, sleep: 0.2, resp: 0.1, temp: 0.05 } });
-check(near(nightly.score, 0.2 * plain.daytime.score + 0.8 * plain.night.score, 1e-9), 'A personal balance of day and night is applied');
+check(near(nightly.z, combine([[plain.daytime.z, 0.2], [plain.night.z, 0.8]]), 1e-9), 'A personal balance of day and night is applied');
 
 // People whose feelings follow a known mix, so what is learned can be checked.
 function person(seed, count, follows, noise = 0.8) {
@@ -89,11 +153,11 @@ function person(seed, count, follows, noise = 0.8) {
     const windows = [];
     for (const hour of [10, 15, 20]) {
       const now = g();
-      windows.push({ start: dayStart(key) + hour * H, score: at(now) });
+      windows.push({ start: dayStart(key) + hour * H, z: now, score: at(now) });
       const felt = Object.entries(follows).reduce((a, [k, v]) => a + v * (k === 'day' ? now : z[k]), 0) + noise * g();
       checkIns.push({ t: dayStart(key) + hour * H + M, level: Math.min(5, Math.max(1, Math.round(3 + felt))) });
     }
-    results[key] = { night: { score: 50, components: Object.entries(z).map(([signal, v]) => ({ signal, score: at(v) })) }, daytime: { windows } };
+    results[key] = { night: { score: 50, components: Object.entries(z).map(([signal, v]) => ({ signal, z: v, score: at(v) })) }, daytime: { windows } };
   }
   return [checkIns, results];
 }
@@ -110,17 +174,17 @@ check(learnMix(some.map((c) => ({ ...c, level: 5 })), theirs).have.calm === 0 &&
 check(learnMix([...some, ...some.map((c) => ({ ...c, t: c.t + M }))], theirs).have.checkIns === some.length, 'Tapping again within minutes counts once');
 check(learnMix(some, {}).have.checkIns === 0, 'Check-ins without measurements do not count');
 
-// MARK: Body age
+// MARK: Fitness age
 
 const TODAY = '2026-06-30';
 const life = (n, v) => Object.fromEntries(Array.from({ length: n }, (_, i) => {
   const date = addDays(TODAY, -i);
   return [date, { date, worn: 1300, sleeps: [{ start: dayStart(date) - H, end: dayStart(date) + 7 * H, asleep: v.sleep * 60, main: true }], ...v }];
 }));
-const ageOf = (v, profile, n = 30) => bodyAge(life(n, v), profile, TODAY);
+const ageOf = (v, profile, n = 30) => fitnessAge(life(n, v), profile, TODAY);
 for (const [age, sex, vo2, rhr] of [[25, 'male', 48.0, 64], [45, 'female', 26.7, 66.4], [65, 'male', 28.2, 64]]) {
   const r = ageOf({ rhr, vo2, steps: 6800, sleep: 7 }, { age, sex });
-  check(near(r.age, age, 0.1), `Typical ${sex} of ${age} has a body age of ${r.age.toFixed(1)}`);
+  check(near(r.age, age, 0.1), `Typical ${sex} of ${age} has a fitness age of ${r.age.toFixed(1)}`);
 }
 const thirty = { age: '30', sex: 'male' };
 const fit = ageOf({ rhr: 50, vo2: 56, steps: 11000, sleep: 7.5 }, thirty);
@@ -133,10 +197,21 @@ const bare = ageOf({ rhr: 74, steps: 6800, sleep: 7 }, thirty);
 const withFitness = ageOf({ rhr: 74, vo2: 45.2, steps: 6800, sleep: 7 }, thirty);
 check(bare.parts.length === 3 && near(bare.delta, 2 * withFitness.delta, 0.05), 'Without a cardio fitness value, the pulse counts fully');
 check(ageOf({ rhr: 64 , sleep: 7 }, thirty, AGE_DAYS - 1).status === 'learning' && ageOf({ rhr: 64, sleep: 7 }, thirty, AGE_DAYS).early === true, `First estimate after ${AGE_DAYS} days, marked as early`);
-check(bodyAge({}, { age: '' }).status === 'profile' && bodyAge({}, thirty).status === 'learning' && ageOf({ rhr: 60, sleep: 7 }, { age: 16 }).status === 'young', 'Missing age, no data and under 18 are handled');
+check(fitnessAge({}, { age: '' }).status === 'profile' && fitnessAge({}, thirty).status === 'learning' && ageOf({ rhr: 60, sleep: 7 }, { age: 16 }).status === 'young', 'Missing age, no data and under 18 are handled');
+const napping = life(30, { rhr: 64, sleep: 5.5 });
+for (const d of Object.values(napping)) d.sleeps.push({ start: dayStart(d.date) + 13 * H, end: dayStart(d.date) + 14.2 * H, asleep: 66 });
+check(near(fitnessAge(napping, thirty, TODAY).parts.find((p) => p.key === 'sleep').value, 6.6, 1e-9), 'Naps count as sleep');
+{
+  const getting = life(110, { rhr: 70, steps: 6800, sleep: 7 }); // the pulse falls by 1 bpm every 11 days
+  Object.values(getting).forEach((d, i) => { d.rhr = 60 + i / 11; if (i >= 40) delete d.steps; });
+  const trend = fitnessTrend(getting, thirty, TODAY);
+  check(trend.at(-1).date === TODAY && near(trend.at(-1).delta, fitnessAge(getting, thirty, TODAY).delta, 1e-9) && trend.every((w, i) => !i || (w.delta < trend[i - 1].delta && w.date === addDays(trend[i - 1].date, 7))), `The trend shows a falling pulse week by week (${trend.map((w) => w.delta.toFixed(1)).join(', ')})`);
+  check(trend.length === 5 && fitnessTrend(life(110, { rhr: 60, sleep: 7 }), thirty, TODAY).length === AGE_WEEKS, 'Weeks from before the steps were known are not compared with today');
+  check(fitnessTrend(life(3, { rhr: 60, sleep: 7 }), thirty, TODAY).length === 0, 'No trend before the first fitness age');
+}
 const noWear = life(30, { rhr: 64, steps: 6800, sleep: 7 });
 for (const d of Object.values(noWear).slice(0, 10)) { d.worn = 200; d.steps = 100; }
-check(near(bodyAge(noWear, thirty, TODAY).parts.find((p) => p.key === 'steps').value, 6800, 1), 'Days without the band do not count as days without steps');
+check(near(fitnessAge(noWear, thirty, TODAY).parts.find((p) => p.key === 'steps').value, 6800, 1), 'Days without the band do not count as days without steps');
 check(near(typicalFitness(30, 'male'), 45.2, 1e-9) && typicalFitness(19, 'male') === 48 && typicalFitness(90, 'female') === 18.3 && near(typicalFitness(25, ''), 42.8, 1e-9), 'Typical fitness is read between the table’s ages');
 
 // MARK: Sync against a fake Google Health API
@@ -162,15 +237,18 @@ globalThis.fetch = async (url, init) => {
     if (!renewal.reply) throw new TypeError('Load failed');
     return { ok: !renewal.reply.error, status: renewal.reply.error ? 400 : 200, json: async () => renewal.reply };
   }
-  calls.push({ type: u.pathname.split('/')[5], filter: u.searchParams.get('filter'), host: u.host, auth: init.headers.Authorization, page: u.searchParams.get('pageToken') });
-  const { status, body } = fakeHealth(url, tempStatus, fitnessStatus);
+  const body = init.body && JSON.parse(init.body);
+  calls.push({ type: u.pathname.split('/')[5], filter: u.searchParams.get('filter'), rolled: body?.range, host: u.host, auth: init.headers.Authorization, page: body?.pageToken ?? u.searchParams.get('pageToken') });
+  return answered(fakeHealth(url, tempStatus, fitnessStatus, init.method === 'POST' ? init.body : null));
+};
+const answered = ({ status, body }) => {
   return { ok: status === 200, status, headers: new Headers(), json: async () => body };
 };
 
 const days = {};
 check((await sync(days, 187, () => {}, api)).length === 0, 'Sync loads every signal');
 check(calls.every((c) => c.host === 'health.googleapis.com' && c.auth === 'Bearer fake'), 'Only Google is contacted');
-check(calls.every((c) => c.filter.includes(' >= ') && c.filter.includes(' < ') && !c.filter.includes('<=')), 'Only the documented filter operators are used');
+check(calls.every((c) => c.rolled || c.filter.includes(' >= ') && c.filter.includes(' < ') && !c.filter.includes('<=')) && calls.some((c) => c.rolled), 'Only the documented filter operators are used');
 check(calls.some((c) => c.type === 'heart-rate' && c.page === 'p2'), 'Further pages are loaded');
 check(analyze(days)[today].night.score > 80, 'Synced night is scored');
 const yesterday = analyze(days)[addDays(today, -1)];
@@ -189,7 +267,7 @@ fitnessStatus = 200;
 calls.length = 0;
 tempStatus = 400;
 const problems = await sync(days, 187, () => {}, api);
-check(new Set(calls.filter((c) => c.type === 'heart-rate').map((c) => c.filter)).size === 2, 'Next sync reloads only today and yesterday');
+check(new Set(calls.filter((c) => c.type === 'heart-rate').map((c) => c.rolled.startTime)).size === 2, 'Next sync reloads only today and yesterday');
 check(problems.join() === 'skin temperature', 'One failing signal does not stop the rest');
 tempStatus = 403;
 check(await sync(days, 187, () => {}, api).then(() => false, (e) => e.status === 403), 'Missing permission is reported');
@@ -204,9 +282,79 @@ check(Object.keys(cache).length === 2, 'Cache keeps today and yesterday');
 for (const k of ['heart', 'steps']) cache[today][k] = cache[today][k].slice(0, -90);
 calls.length = 0;
 await sync(cached, 187, () => {}, api, { cache, nightDays: 2, heartDays: 1 });
-const reload = calls.find((c) => c.type === 'heart-rate').filter.match(/"([^"]+)"/)[1];
+const reload = calls.find((c) => c.type === 'heart-rate').rolled.startTime;
 check(JSON.stringify(cached[today].rest) === whole, 'Loading only new minutes gives the same result');
 check(Date.now() - Date.parse(reload) < 93 * M, 'Only the missing 90 minutes are loaded');
+
+// Days end with falling asleep, so a late night needs heart rate from the next date.
+{
+  fake.bed = 1.5;
+  const late = {};
+  await sync(late, 187, () => {}, api);
+  const wanted = addDays(today, -5);
+  const untilBed = (days) => days[wanted].rest.at(-1).slot;
+  check(untilBed(late) === 101, 'After a late night, the day before is loaded until falling asleep');
+  late[wanted].final = false; // as if it had failed, while the next day is finished
+  delete late[wanted].rest;
+  calls.length = 0;
+  await sync(late, 187, () => {}, api);
+  check(untilBed(late) === 101 && calls.filter((c) => c.type === 'heart-rate').some((c) => c.rolled.startTime.slice(0, 16) === new Date(dayStart(addDays(wanted, 1))).toISOString().slice(0, 16) && Date.parse(c.rolled.endTime) - Date.parse(c.rolled.startTime) === 1.5 * H), 'Also when only that day is loaded again');
+  for (const d of Object.values(late)) if (d.final) d.final = true; // as the version before this one saved it
+  calls.length = 0;
+  await sync(late, 187, () => {}, api);
+  check(new Set(calls.filter((c) => c.type === 'heart-rate').map((c) => c.rolled.startTime)).size === 20, 'Days from an earlier version are loaded once more');
+  const nights = () => (Date.now() - Date.parse(calls.find((c) => c.type === 'sleep').filter.match(/"([^"]+)"/)[1])) / (24 * H);
+  const before = nights();
+  late[addDays(today, -80)] = { date: addDays(today, -80) };
+  late[addDays(today, -130)] = { date: addDays(today, -130) };
+  calls.length = 0;
+  await sync(late, 187, () => {}, api);
+  check(before > 90 && before < 93 && nights() > 34 && nights() < 36, 'Older nights are loaded until there are some, then only the last weeks');
+  check(late[addDays(today, -80)] && !late[addDays(today, -130)], 'Days are kept for four months');
+  fake.bed = -1;
+}
+// Google works out the averages by minute. If it should refuse, every single reading is loaded.
+{
+  const fast = {};
+  await sync(fast, 187, () => {}, api);
+  fake.byMinute = false;
+  calls.length = 0;
+  const slow = {};
+  const problems = await sync(slow, 187, () => {}, api);
+  check(problems.length === 0 && calls.filter((c) => c.rolled).length === 1 && calls.some((c) => c.type === 'heart-rate' && c.filter) && JSON.stringify(slow[addDays(today, -3)]) === JSON.stringify(fast[addDays(today, -3)]), 'Without averages from Google, single readings give the same result');
+  fake.byMinute = 'empty';
+  const { sync: fresh } = await import('../../web/sync.mjs?again'); // one that Google has not refused yet
+  const checked = {};
+  await fresh(checked, 187, () => {}, api);
+  check(JSON.stringify(checked[addDays(today, -3)]) === JSON.stringify(fast[addDays(today, -3)]), 'An empty answer is checked with single readings');
+  fake.byMinute = true;
+
+  // Sitting times are a help, not a must.
+  const day3 = addDays(today, -3);
+  check(!fast[day3].rest.some((w) => w.slot >= 60 && w.slot < 64) && fast[day3].sat === 15 * 60, 'The hour without sitting is left out, and sitting is added up');
+  fake.still = 403;
+  const steps = {};
+  const said = await sync(steps, 187, () => {}, api);
+  check(said.length === 0 && steps[day3].rest.length === fast[day3].rest.length + 4 && steps[day3].sat === null && steps[day3].final, 'If Google refuses them, steps decide alone');
+  fake.still = 500;
+  const later = {};
+  await sync(later, 187, () => {}, api);
+  check(later[day3].rest && !later[day3].final, 'If Google has a problem, they are asked for again next time');
+  fake.still = 200;
+
+  // The band was not synced for days, then sends everything at once.
+  fake.away = 4;
+  const gap = {};
+  await sync(gap, 187, () => {}, api);
+  const [lost, before] = [addDays(today, -2), addDays(today, -5)];
+  check(!gap[lost].worn && !gap[lost].final && gap[before].final, 'Days whose data is still in the band stay open');
+  calls.length = 0;
+  await sync(gap, 187, () => {}, api, { heartDays: 8 });
+  check(calls.filter((c) => c.type === 'steps').length === 3, 'Until something arrives, only today, yesterday and the last day with data are asked for');
+  fake.away = 0;
+  await sync(gap, 187, () => {}, api, { heartDays: 8 });
+  check(gap[lost].worn > 1000 && gap[addDays(today, -3)].worn > 1000 && gap[lost].final, 'When the band has synced, those days are filled in');
+}
 
 // MARK: Sign-in answer
 
@@ -274,216 +422,6 @@ check(signedIn(), 'Without a lasting sign-in, the current hour is still used');
 await lasting({ access_token: 'A1', refresh_token: 'R1', expires_in: 3599, scope });
 signOut();
 check(![...saved.values()].join().match(/hush|R1|A1/), 'Deleting everything removes the sign-in');
-
-// MARK: Screens
-{
-const { demoData } = await import('../../web/demo.mjs');
-const { mood, page, pin, welcome } = await import('../../web/screens.mjs');
-const { glow } = await import('../../web/draw.mjs');
-const TODAY = dayKey(Date.now());
-const VIEW = { tab: 'today', organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null, weight: 'hrv', how: null, study: null, row: null, sheet: false, saved: null };
-const scored = new Map(); // scoring takes longer than drawing, so do it once for each data set
-function score(data) {
-  const slept = sleepPerformance(data.days, data.age);
-  const standard = analyze(data.days, slept);
-  for (const c of data.checkIns) c.score = measuredAt(c.t, standard) ?? c.score;
-  const learned = learnMix(data.checkIns, standard);
-  scored.set(data, { standard, learned, tuned: learned.mix ? analyze(data.days, slept, learned.mix) : standard });
-}
-function screen(data, view = {}, more = {}) {
-  if (!scored.has(data)) score(data);
-  const { standard, learned, tuned } = scored.get(data);
-  return { data, standard, tuned, learned, results: data.adjust ? tuned : standard, demo: false, busy: null, note: null, ...more, ui: { ...VIEW, picked: TODAY, ...view } };
-}
-let drawnScreens = 0;
-const wrong = [];
-/** Draws a screen and looks for holes in the text and open tags. */
-function shows(data, view, more) {
-  const s = screen(data, view, more);
-  const html = page(s) + JSON.stringify(pin(s, 30)) + glow(mood(s));
-  drawnScreens++;
-  const at = html.search(/undefined|NaN|null|Infinity|\[object|°F/);
-  const hole = at < 0 ? null : html.slice(Math.max(0, at - 30), at + 20);
-  const tags = {};
-  for (const [, close, tag] of html.matchAll(/<(\/?)(section|div|button|svg|g|p|span|label|nav)\b/g)) tags[tag] = (tags[tag] ?? 0) + (close ? -1 : 1);
-  const open = Object.keys(tags).find((t) => tags[t]);
-  if (hole || open) wrong.push(`${JSON.stringify(view)}: ${hole ?? `<${open}>`}`);
-  return html;
-}
-const only = (days, n) => Object.fromEntries(Object.entries(days).sort().slice(-n));
-const sample = () => ({ ...demoData(), syncedAt: Date.now(), sentAt: Date.now() });
-const cases = [sample()];
-for (const n of [0, 1, 2, 5, 6, 7, 8, 20]) cases.push({ ...sample(), days: only(sample().days, n), checkIns: n > 6 ? sample().checkIns.slice(-n) : [], age: n % 2 ? '38' : '' });
-for (const gone of ['hrv', 'rhr', 'resp', 'temp', 'sleeps', 'rest', 'vo2', 'steps']) {
-  const d = sample();
-  for (const k of Object.keys(d.days)) delete d.days[k][gone];
-  cases.push(d);
-}
-cases.push({ ...sample(), days: { [TODAY]: { date: TODAY } } }, { ...sample(), age: '16' }, { ...sample(), age: '90', sex: 'male' }, { ...sample(), adjust: false });
-for (const d of cases) {
-  for (const back of [0, 1, 5, 24]) for (const organ of [null, 'heart', 'sleep', 'resp', 'hrv', 'rhr', 'temp']) shows(d, { picked: addDays(TODAY, -back), organ });
-  for (const metric of ['stress', 'hrv', 'rhr', 'sleep']) for (const range of [14, 30]) shows(d, { tab: 'trends', metric, range, pick: addDays(TODAY, -3), cell: [addDays(TODAY, -1), 9] });
-  for (const part of [null, 'sleep', 'fitness', 'pulse', 'steps']) shows(d, { tab: 'body', part });
-  for (const how of ['score', 'reading', 'day', 'night', 'tuning', 'age']) for (const row of ['google', 'about', 'widget', 'data']) shows(d, { tab: 'score', how, row, weight: how === 'day' ? 'day' : 'temp' });
-}
-check(wrong.length === 0, `${drawnScreens} screens drawn without holes${wrong.length ? `: ${wrong.slice(0, 5).join(' // ')}` : ''}`);
-const plain = (html) => html.replace(/<svg.*?<\/svg>/gs, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-const tuesday = sample();
-check(/Stress was .+ your normal/.test(plain(shows(tuesday, { picked: addDays(TODAY, -5) }))) && plain(shows(tuesday, { picked: addDays(TODAY, -5) })).includes('°C'), 'A day says how it was, with skin temperature in Celsius');
-check(plain(shows({ ...sample(), days: only(sample().days, 4) })).includes('Learning your normal'), 'The first days say that the normal is being learned');
-const now = Date.now();
-check(plain(shows({ ...sample(), checkIns: [{ t: now, level: 4, score: null }] }, { sheet: true, saved: now })).includes('Saved as tense'), 'A check-in is confirmed');
-// What the page says has to be what the formulas do.
-check(Array.from({ length: 1001 }, (_, i) => i / 10).every((v) => levelOf(v) === levelOf(Math.round(v))), 'The level always fits the number shown');
-const sums = [true, false].map((adjust) => {
-  const text = plain(shows({ ...sample(), adjust }, { tab: 'score', how: 'night' }));
-  const read = (from, to, count) => [...text.split(from)[1].split(to)[0].matchAll(/(\d+)%/g)].slice(0, count).reduce((a, m) => a + Number(m[1]), 0);
-  return [read('What it counts', 'How it works', 6), read('Night score', 'Tuning', 5)];
-}).flat();
-check(sums.every((v) => v === 100), `The weights shown add up to 100% (${sums.join(', ')})`);
-const unfit = sample();
-for (const d of Object.values(unfit.days)) delete d.vo2;
-const ageText = (d) => plain(shows(d, { tab: 'score', how: 'age' }));
-check(ageText(sample()).includes('Pulse and steps count half') && !ageText(unfit).includes('Pulse and steps count half') && ageText(unfit).includes('Steps count half'), 'Body age explains how much the pulse counts, with and without cardio fitness');
-const nights = (...hours) => Object.fromEntries(hours.map((h, i) => [`2026-01-0${i + 1}`, { sleeps: h ? [{ start: 0, end: 1, asleep: h * 60, main: true }] : [] }]));
-check([13, 14, 17, 18, 40, 64, 65, '', undefined, 0].map((age) => sleepNeed(age) / 60).join() === '10,9,9,8,8,8,7.5,8,8,8', 'The sleep need is the middle of the recommended hours for each age');
-const debts = (...hours) => Object.values(sleepBalance(nights(...hours), 40)).map((b) => +(b.debt / 60).toFixed(2));
-check(String(debts(7, 8, 10)) === '1,1,0' && String(debts(4.5, 2, 9)) === '3.5,9.5,8.5' && String(debts(4, 4, 4).at(-1)) === '12' && String(debts(10, 7, 7)) === '0,0,0' && debts(...Array(9).fill(7)).at(-1) === 9 && Math.abs(sleepBalance(nights(2, 2, 8), 40)['2026-01-03'].share - 800 / 9.5) < 1e-9 && String(debts(7, 0, 7)) === '1,2' && sleepBalance(nights(7), 65)['2026-01-01'].debt === 30 && Math.abs(sleepBalance(nights(6, 8), 40)['2026-01-02'].share - 800 / 8.6) < 1e-9, 'Sleep debt grows with short nights and is paid back by long ones, and at most 1.5 h of it count for the score');
-const rested = sample();
-Object.values(rested.days).forEach((d, i) => d.sleeps.forEach((n) => { n.asleep = i % 9 < 4 ? 400 : 510; }));
-rested.age = '40';
-const owed = Object.values(sleepBalance(rested.days, 40)).at(-1).debt;
-const cards = (data, view) => Object.fromEntries(shows(data, { tab: 'trends', ...view }).split('<section').map(plain).flatMap((t) => ['Day by day', 'Sleep debt'].filter((n) => t.includes(n)).map((n) => [n, t])));
-const [byDay, debtCard] = Object.values(cards(rested, { metric: 'sleep' }));
-check(/Average sleep \d\.\d h/.test(byDay) && !byDay.includes('The band is') && !byDay.includes('Sleep debt'), 'The sleep chart gives the average in plain words');
-check(debtCard.includes(`${(owed / 60).toFixed(1)} h`) && /Slept \d\.\d h\s*Needed \d\.\d h/.test(debtCard) && ['stress', 'hrv', 'rhr'].every((metric) => Object.keys(cards(rested, { metric })).join() === 'Day by day,Sleep debt'), 'Sleep debt has its own card below the day by day chart');
-// What the card shows has to add up: debt of the day before + needed - slept = debt.
-const account = Object.keys(rested.days).slice(-14).map((pick) => cards(rested, { pick })['Sleep debt'].match(/([\d.]+) h\s*Slept ([\d.]+) h\s*Needed ([\d.]+) h/)).map((m) => ({ debt: +m[1], slept: +m[2], need: +m[3] }));
-const listed = (view) => {
-  const table = shows(rested, { nights: 'on', ...view }).match(/<table class="nights">.*?<\/table>/s)[0];
-  const minutes = (text) => (/^−/.test(text) ? -1 : 1) * ((text.match(/(\d+)h/)?.[1] ?? 0) * 60 + Number(text.match(/(\d+)m/)?.[1] ?? 0));
-  const rows = [...table.matchAll(/<th scope="row">([^<]+)<\/th><td>([^<]+)<\/td><td(?: class="\w*")?>([^<]+)<\/td>/g)].map((m) => ({ night: m[1], slept: minutes(m[2]), owed: minutes(m[3]) }));
-  return { rows: rows.slice(0, -1), total: rows.at(-1) };
-};
-const sum = (list) => list.reduce((a, v) => a + v, 0);
-const lists = Object.keys(rested.days).slice(-14).map((pick) => listed({ tab: 'trends', pick }));
-check(lists.every(({ rows, total }, i) => rows.length === Math.min(12 + i, 14) && total.night === `${rows.length} nights` && account[i].need === 8 && (total.owed / 60).toFixed(1) === account[i].debt.toFixed(1) && (rows[0].slept / 60).toFixed(1) === account[i].slept.toFixed(1)
-  && rows.every((n) => n.owed === 480 - n.slept) && sum(rows.map((n) => n.slept)) === total.slept && Math.max(sum(rows.map((n) => n.owed)), 0) === total.owed), `The nights listed add up to the sleep debt shown, to the minute (${account.map((n) => n.debt).join(' ')})`);
-check(JSON.stringify(listed({})) === JSON.stringify(lists.at(-1)) && !shows(rested).includes('class="nights"') && !shows(rested, { tab: 'trends' }).includes('class="nights"'), 'The nights open on Today as well, and are closed at first');
-const ageless = { ...rested, age: '' };
-const how = plain(shows(rested, { tab: 'score', how: 'debt' }));
-check(debtCard.includes('At 40, you need 8 h a night') && plain(shows(rested)).includes('At 40, you need 8 h a night') && cards(ageless)['Sleep debt'].includes('Adults need 8 h a night') && cards(ageless)['Sleep debt'].includes('add your age') && how.includes('7 to 9 h at 40') && /14 × 8h − \d+h( \d+m)? = \d+h( \d+m)?/.test(how) && cards({ ...rested, age: '70' })['Sleep debt'].includes('At 70, you need 7.5 h'), 'Sleep debt says what is needed at the age entered');
-const tired = sample();
-for (const d of Object.values(tired.days)) for (const n of d.sleeps) n.asleep = 300;
-const awake = sample();
-for (const d of Object.values(awake.days)) d.sleeps = [];
-const missed = sample();
-missed.days[TODAY].sleeps = [];
-check(cards(tired)['Sleep debt'].includes('42.0 h') && !cards(awake)['Sleep debt'] && cards(missed)['Sleep debt'].includes('No sleep reading') && plain(shows(rested)).includes('Sleep debt'), 'Sleep debt shows every hour owed, and says when there is no reading');
-const { ageOn } = await import('../../web/personal.mjs');
-check([['1986-12-27', 40], ['1986-12-28', 39], ['1986-01-01', 40], ['1988-02-29', 38], ['2026-12-28', null], ['1900-01-01', null], ['', null], [undefined, null], ['27.12.1986', null]].every(([born, age]) => ageOn(born, '2026-12-27') === age)
-  && ageOn('1988-02-29', '2027-02-28') === 38 && ageOn('1988-02-29', '2027-03-01') === 39, 'The age follows from the birthday, and changes on the day');
-const fields = (birthday, data = {}) => shows({ ...sample(), birthday, ...data }, { tab: 'score', row: 'about' });
-check(/id="age"[^>]*readonly/.test(fields('1986-03-04')) && fields('1986-03-04').includes('value="1986-03-04"') && !/id="age"[^>]*readonly/.test(fields('')) && !fields('').includes('undefined')
-  && fields('').indexOf('id="birthday"') > fields('').indexOf('id="age"') && shows({ ...sample(), age: '' }, { tab: 'body' }).includes('id="body-birthday"'), 'The birthday is below the age, which it then decides');
-const inSample = shows(sample(), { tab: 'score', row: 'about' }, { demo: true });
-const ownPage = shows(sample(), { tab: 'score' });
-check(inSample.includes('id="birthday"') && !/data-row="(google|widget|data)"|data-do="wipe"/.test(inSample) && ['google', 'about', 'widget', 'data'].every((id) => ownPage.includes(`data-row="${id}"`))
-  && [ownPage, inSample].every((html) => html.indexOf('data-row="about"') < html.indexOf('data-how=')), 'Settings are above the explanations, and the sample has only those that leave the real data alone');
-const calm = glow(20);
-check(String(glow(35)) === String(calm) && calm[0].includes('#93ad62 100%') && glow(85)[0].includes('#b9655c 100%') && glow(100)[0] === glow(85)[0] && String(glow(null)) === String(glow(50)) && glow(50)[0].includes(' 0%'), 'The background goes from green over neutral to a soft red');
-const felt = (view) => mood(screen(rested, view));
-const day = analyze(rested.days, sleepPerformance(rested.days, 40))[TODAY];
-const of = (signal) => day.night.components.find((c) => c.signal === signal).score;
-check(['hrv', 'rhr', 'sleep'].every((metric) => felt({ tab: 'trends', metric }) === of(metric)) && ['sleep', 'resp', 'hrv', 'temp'].every((organ) => felt({ organ }) === of(organ))
-  && felt({ organ: 'heart' }) === Math.max(of('hrv'), of('rhr')) && felt({ tab: 'trends', metric: 'hrv', pick: addDays(TODAY, -1) }) !== of('hrv') && felt({ tab: 'body' }) < 50 && mood(screen({ ...sample(), days: {} }, { organ: 'hrv' })) == null, 'The background follows the reading that is open');
-const topics = ['stress', 'debt', 'fitness', 'pulse', 'steps', 'sleep', 'years'].map((study) => shows(sample(), { tab: 'score', study }));
-const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">[A-Z][\w ]+ 20\d\d, /g)].map((m) => m[1]));
-check(papers.every((p) => p.length) && new Set(papers.flat()).size === 11 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 11 studies behind the formulas');
-const pages = [{}, { tab: 'body' }, { tab: 'trends' }, { tab: 'score' }].map((view) => plain(shows(sample(), view))).join(' ');
-check(!/to see why|give or take|What shapes it|large studies/i.test(pages), 'The pages leave out the hints that were removed');
-const spots = Array.from({ length: 72 }, (_, i) => pin(screen(sample()), i));
-check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > spots[i - 1].line && p.label >= spots[i - 1].label))), 'The marker on the day chart moves evenly and its label stays inside');
-
-// The vibration, with the rules of WebKit's switch: following starts 200 ms after the finger
-// lands, and it ticks each time the finger is on another side of the switch's middle.
-{
-  const [realClock, realTimer] = [performance.now, globalThis.setTimeout];
-  let clock = 1000;
-  const later = [];
-  const box = { style: {}, checked: false, setAttribute() {}, offsetWidth: 333 };
-  globalThis.HTMLInputElement = class {};
-  HTMLInputElement.prototype.switch = true;
-  globalThis.document = { createElement: () => box };
-  performance.now = () => clock;
-  globalThis.setTimeout = (run) => later.push(run);
-  const { haptics } = await import('../../web/haptic.mjs');
-  const right = () => 100 - (parseFloat(/X\((.*)px/.exec(box.style.transform)?.[1]) || 0) > 333 / 2;
-  const slide = (checked, ms) => {
-    box.checked = checked;
-    const feel = haptics({ append() {} });
-    feel.down();
-    const landed = clock;
-    let [side, steps, ticks] = [null, 0, 0];
-    while (clock < landed + ms) {
-      clock += 40;
-      if (feel.ready()) steps++;
-      feel.step();
-      if (clock >= landed + 200) { if (side != null && right() !== side) ticks++; side = right(); }
-    }
-    return steps > 5 && ticks === steps;
-  };
-  check(slide(false, 900) && slide(true, 940), 'Each step of a slide gives one vibration on an iPhone');
-  const feel = haptics({ append() {} });
-  feel.down();
-  feel.leave();
-  const gone = box.style.display === 'none';
-  later.splice(0).forEach((run) => run());
-  check(gone && box.style.display === '' && box.style.transform === '', 'Scrolling the page over the chart gives none');
-  performance.now = realClock;
-  globalThis.setTimeout = realTimer;
-  delete globalThis.document;
-  delete globalThis.HTMLInputElement;
-}
-const css = readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8');
-const invisible = /className = '(.+?)'/.exec(readFileSync(new URL('../../web/haptic.mjs', import.meta.url), 'utf8'))[1];
-const drawn = readFileSync(new URL('../../web/screens.mjs', import.meta.url), 'utf8');
-check(css.includes(`\n.${invisible} { position: absolute;`) && !new RegExp(`class="[^"]*\\b${invisible}\\b`).test(drawn), 'The invisible vibration switch shares its style with nothing on the screens');
-const rules = [...css.matchAll(/^(\.[a-z][\w-]*) \{/gm)].map((m) => m[1]);
-check(new Set(rules).size === rules.length, 'No style is given twice under the same name');
-check(css.includes('html { scrollbar-width: none; }'), 'No line shows at the side while the page scrolls');
-check(css.includes('#app :focus { outline: none; }') && css.includes('-webkit-tap-highlight-color: transparent'), 'A tapped chart gets no colored frame from the browser');
-const worse = [['hrv', 0.8], ['rhr', 1.1], ['resp', 1.1], ['temp', 1.05]].every(([signal, factor]) => {
-  const [a, b] = [sample(), sample()];
-  b.days[TODAY][signal] *= factor;
-  return analyze(b.days)[TODAY].score > analyze(a.days)[TODAY].score;
-});
-const slept = sample();
-slept.days[TODAY].sleeps[0].asleep -= 90;
-check(worse && analyze(slept.days)[TODAY].score > analyze(sample().days)[TODAY].score, 'Lower HRV, less sleep, and a higher pulse, breathing rate or temperature each raise the score');
-const tag = '<img src=x>';
-check(![shows({ ...sample(), clientId: tag, age: tag }, { tab: 'score', row: 'google' }, { note: tag, busy: tag }), welcome(screen({ ...sample(), clientId: tag }, {}, { note: tag }))].join().includes(tag), 'Text from outside is never read as HTML');
-{
-  const { pack, unpack } = await import('../../web/move.mjs');
-  const mine = { ...sample(), clientId: '12-ab.apps.googleusercontent.com', birthday: '1986-03-04', age: '40', sex: 'female', adjust: false, checkIns: [{ t: now - 5e7, level: 2, score: 41.5 }, { t: now, level: 5, score: null }] };
-  const text = pack(mine, 'GOCSPX-made_up-1');
-  const back = unpack(`  ${text}\n`, TODAY);
-  const { clientId, birthday, age, sex, adjust } = mine;
-  check(JSON.stringify(back) === JSON.stringify({ secret: 'GOCSPX-made_up-1', about: { clientId, birthday, age, sex, adjust }, checkIns: mine.checkIns }), 'Check-ins and settings arrive unchanged in a new copy of the app');
-  const inside = atob(text.split(':')[1]);
-  check(!/"(days|refresh|token|hrv|rhr|sleeps)"/.test(inside) && inside.length < 1000, 'The copied text holds no readings and no Google sign-in');
-  const odd = (value) => unpack(`stress-data:${btoa(JSON.stringify(value))}`, TODAY);
-  const bad = odd({ clientId: '<img src=x>', secret: 'a b', birthday: '2999-01-01', age: '<b>', sex: 'x', checkIns: [[now, 9, 1], ['x', 1, 1], [now, 3, '<i>'], null, [now, 1, 500]] });
-  check(JSON.stringify(bad) === JSON.stringify({ secret: '', about: { clientId: '', birthday: '', age: '', sex: '', adjust: true }, checkIns: [{ t: now, level: 3, score: null }, { t: now, level: 1, score: null }] })
-    && ['', 'hello', 'stress-data:%%', 'stress-data:bnVsbA==', btoa('{"checkIns":[]}')].every((x) => unpack(x, TODAY) === null) && odd({}) === null, 'Text from elsewhere cannot bring in anything odd');
-  check(shows(sample(), { tab: 'score', row: 'data' }).includes('data-do="copyData"') && !shows({ ...sample(), show: TODAY }, { tab: 'score', row: 'data' }, { demo: true }).includes('copyData'), 'The data can be copied in the settings, but not from the sample');
-  check(welcome(screen({ ...sample(), clientId: '' }, {})).includes('id="moved"') && !welcome(screen({ ...sample(), clientId }, {})).includes('id="moved"'), 'A new copy of the app offers to take the data over');
-}
-const icon = readFileSync(new URL('../../web/icon.png', import.meta.url));
-check(icon.readUInt32BE(16) === 512 && icon.readUInt32BE(20) === 512 && icon[25] === 2, 'The icon is 512 px wide and has no see-through parts, which iPhones would fill with black');
-setSecret('id', 'hidden-value');
-check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row }).includes('hidden-value')), 'The client secret never appears on the page');
-}
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL TESTS PASSED');
 process.exit(failures ? 1 : 0);

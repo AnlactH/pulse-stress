@@ -2,35 +2,58 @@
 // These must be at the very top of the file. Do not edit.
 // icon-color: deep-blue; icon-glyph: heartbeat;
 
-// Stress scoring. A direct port of Core/Metrics/StressEngine.swift and
-// Core/Models/StressCheckIn.swift: keep the constants the same in both.
-// Every score is 0-100, where 50 is the user's own normal.
+// Stress scoring for the web tracker and the widget. It began as a port of
+// Core/Metrics/StressEngine.swift, which still has the first version of the formulas.
+//
+// Each reading becomes a distance from the user's own normal, counted in usual swings (z).
+// Distances are added up by weight and only then turned into a score from 0 to 100, where
+// 50 is normal. So a score is equally rare for one reading, a night, a day and the total.
+// SelfTest/web/accuracy.mjs measures how well that works on people whose stress is known.
 
 const MIN = 60_000;
+const HOUR = 60 * MIN;
 const WINDOW = 15 * MIN;
 const HIGH = 85;
 const MIN_BASELINE = 5;
 const SLOPE = 1.1;
 const BASELINE_NIGHTS = 30;
 const BASELINE_DAYS = 14;
+const OLDER = 60; // how many nights or days before those count as well, see normal()
+const TRUST = 6; // at first a typical swing counts as much as this many own nights, see swing()
+const OWN = 30; // nights or days after which only the own ones count
+const LINK = 0.3; // how much the readings rise and fall together, see combine()
 const MIN_SAMPLES = 4;
-const MIN_EPISODE_WINDOWS = 3;
 const MIN_DAY_WINDOWS = 8;
-const SLOTS = 96;
+const FULL_DAY = 24; // quarter hours at rest from which on the day has its full weight
+const DAY_SWING = 2.5; // typical swing of the average pulse at rest from day to day, in bpm
+const HELD_SWING = 0.7; // the same for the level held for 45 minutes, in z
+const RARE = 1.9; // swings above the mean that only about 5% of days reach, as measured in accuracy.mjs
 const SLOT_REACH = 6;
 const MIN_SLOT_WINDOWS = 20;
 const MOVING_STEPS = 10;
 const SETTLE_MOVE = 5;
-const SETTLE_WORKOUT = 60 * MIN;
+const SETTLE_SIT = 2 * MIN;
+const SETTLE_WORKOUT = 30 * MIN; // at least, see settled()
+const LONGEST_RECOVERY = 3 * HOUR;
+const RECOVERED = 4; // bpm above the usual of the day
 const SETTLE_SLEEP = 30 * MIN;
+const NEW_DAY = 4 * HOUR; // someone still awake before this time is in the day before
 const EXERCISE_FRACTION = 0.5;
+const SICK = 1; // swings, see looksSick()
 
+/**
+ * `typical` is how much a person's nights usually swing, `least` the smallest swing that is believed.
+ * Measured: HRV 5.4% of its logarithm, so about 0.2, in a short part of the night (Bellenger 2022).
+ * Resting pulse 3 bpm between the highest and lowest day of a week (Quer 2020). Breathing 4.7 to
+ * 5% (Natarajan 2021). Skin temperature below 0.34 °C, which includes differences between people
+ * (Zhu 2021). The one for sleep is an estimate.
+ */
 const SIGNALS = {
-  hrv: { weight: 0.4, minSD: 0.05, direction: -1, log: true },
-  rhr: { weight: 0.25, minSD: 1, direction: 1 },
-  sleep: { weight: 0.2, minSD: 5, direction: -1 },
-  resp: { weight: 0.1, minSD: 0.3, direction: 1 },
-  temp: { weight: 0.05, minSD: 0.2, direction: 1 },
+  hrv: { weight: 0.4, typical: 0.18, least: 0.05, direction: -1, log: true },
+  rhr: { weight: 0.25, typical: 1.7, least: 1, direction: 1 },
+  sleep: { weight: 0.2, typical: 9, least: 5, direction: -1 },
+  resp: { weight: 0.1, typical: 0.7, least: 0.3, direction: 1 },
+  temp: { weight: 0.05, typical: 0.3, least: 0.2, direction: 1 },
 };
 
 // MARK: Dates (local time)
@@ -48,6 +71,14 @@ const addDays = (key, n) => {
   const [y, m, d] = key.split('-').map(Number);
   return dayKey(new Date(y, m - 1, d + n));
 };
+/** The day that is still going on at a time. It lasts past midnight, until 4:00 at most. */
+const wakingDay = (t) => dayKey(t - NEW_DAY);
+/** The day a moment belongs to. Days go from waking up to falling asleep. */
+function dayOf(t, days) {
+  const key = dayKey(t);
+  const night = mainSleep(days[key]);
+  return !night ? wakingDay(t) : t < night.start ? addDays(key, -1) : key;
+}
 
 // MARK: Statistics
 
@@ -59,13 +90,46 @@ const sd = (v) => {
 };
 const percentile = (v, p) => {
   if (!v.length) return null;
-  const s = [...v].sort((a, b) => a - b);
+  const s = Float64Array.from(v).sort(); // much faster than sorting a list
   const pos = p * (s.length - 1);
   const lo = Math.floor(pos);
   const hi = Math.ceil(pos);
   return s[lo] * (1 - (pos - lo)) + s[hi] * (pos - lo);
 };
 const scoreOf = (z) => 100 / (1 + Math.exp(-SLOPE * z));
+
+/** How much the own nights or days say about the usual swing, from 0 to 1. The rest is what is typical for people. */
+const ownShare = (n) => (n < 2 ? 0 : (n - 1) / (n - 1 + TRUST * Math.max(1 - n / OWN, 0)));
+
+/**
+ * How far the next value usually is from the mean of `values`. A few nights say little about
+ * that, so at first it leans on what is typical for people. That fades out over the first 30.
+ */
+function swing(values, typical) {
+  const n = values.length;
+  const own = ownShare(n);
+  return Math.sqrt((own * sd(values) ** 2 + (1 - own) * typical ** 2) * (1 + 1 / n));
+}
+
+/**
+ * The normal level: the mean of the last `count` values. When there are older ones, up to
+ * halfway to the mean of those, so that stress that lasts for weeks doesn't become normal.
+ */
+function normal(values, count) {
+  const recent = mean(values.slice(-count));
+  const older = values.slice(-count - OLDER, -count);
+  return recent + 0.5 * Math.min(older.length / (OLDER / 2), 1) * (mean(older) - recent);
+}
+
+/** The usual swing of a weighted sum of distances, each with a usual swing of 1. */
+function swingOfSum(weights) {
+  const sum = weights.reduce((a, w) => a + w, 0);
+  const squares = weights.reduce((a, w) => a + w * w, 0);
+  return Math.sqrt(squares + LINK * (sum * sum - squares));
+}
+/** Adds up distances: [[z, weight], ...]. The result is a distance as well, with a usual swing of 1. */
+const combine = (parts) => parts.reduce((a, [z, w]) => a + z * w, 0) / swingOfSum(parts.map(([, w]) => w));
+
 /** Goes by the rounded score, so that the level always fits the number on the screen. */
 const levelOf = (score) => {
   const shown = Math.round(score);
@@ -105,21 +169,25 @@ const mainSleep = (day) => {
 };
 
 /**
- * Median heart rate for each quarter hour the user was awake and at rest.
+ * Median heart rate for each quarter hour the user was awake and at rest, from waking up to
+ * falling asleep. A `slot` counts the quarter hours since midnight, so after the next one it
+ * goes on from 96. `heart` and `steps` have to reach until then.
+ * @param still when the user did not move, as [from, to]. It leaves out what takes few steps
+ *   but raises the pulse, such as cooking. Without it only steps count.
  * @returns {{start:number, slot:number, bpm:number}[]}
  */
-function restWindows(day, nextDay, heart, steps, maxHR) {
+function restWindows(day, nextDay, heart, steps, maxHR, still = []) {
   const start = dayStart(day.date);
-  const end = dayStart(addDays(day.date, 1));
   const main = mainSleep(day);
   const nextMain = mainSleep(nextDay);
-  const from = main ? main.end + SETTLE_SLEEP : start + 9 * 60 * MIN;
-  const to = nextMain ? Math.min(nextMain.start, end) : start + 22 * 60 * MIN;
+  const from = main ? main.end + SETTLE_SLEEP : start + 9 * HOUR;
+  const to = nextMain ? nextMain.start : start + 22 * HOUR;
   if (from >= to) return [];
 
+  const workouts = [...(day.workouts ?? []), ...(nextDay?.workouts ?? [])];
   const excluded = [
     ...(day.sleeps ?? []).filter((s) => s !== main).map((s) => [s.start, s.end + SETTLE_SLEEP]),
-    ...(day.workouts ?? []).map((w) => [w.start, w.end + SETTLE_WORKOUT]),
+    ...workouts.map((w) => [w.start, w.end + SETTLE_WORKOUT]),
   ];
   const perMinute = new Map();
   for (const [t, n] of steps) {
@@ -133,22 +201,60 @@ function restWindows(day, nextDay, heart, steps, maxHR) {
   const resting = day.rhr ?? 62;
   const exerciseHR = resting + EXERCISE_FRACTION * Math.max(0, maxHR - resting);
 
-  const bins = new Map();
-  for (const [t, bpm] of heart) {
-    if (t < from || t >= to || bpm >= exerciseHR || moving.has(Math.floor(t / MIN))) continue;
-    if (excluded.some(([a, b]) => t >= a && t < b)) continue;
-    const bin = Math.floor(t / WINDOW);
-    if (!bins.has(bin)) bins.set(bin, []);
-    bins.get(bin).push(bpm);
-  }
-  return [...bins]
-    .filter(([, v]) => v.length >= MIN_SAMPLES)
-    .sort((a, b) => a[0] - b[0])
-    .map(([bin, v]) => ({
-      start: bin * WINDOW,
-      slot: Math.min(Math.max(Math.floor((bin * WINDOW - start) / WINDOW), 0), SLOTS - 1),
-      bpm: percentile(v, 0.5),
-    }));
+  const quiet = heart.filter(([t, bpm]) => t >= from && t < to && bpm < exerciseHR && !moving.has(Math.floor(t / MIN))
+    && !excluded.some(([a, b]) => t >= a && t < b));
+  const quarters = (minutes) => {
+    const bins = new Map();
+    for (const [t, bpm] of minutes) {
+      const bin = Math.floor(t / WINDOW);
+      if (!bins.has(bin)) bins.set(bin, []);
+      bins.get(bin).push(bpm);
+    }
+    return [...bins]
+      .filter(([, v]) => v.length >= MIN_SAMPLES)
+      .sort((a, b) => a[0] - b[0])
+      .map(([bin, v]) => ({
+        start: bin * WINDOW,
+        slot: Math.max(Math.floor((bin * WINDOW - start) / WINDOW), 0),
+        bpm: percentile(v, 0.5),
+      }));
+  };
+  const all = quarters(quiet);
+  // A time of sitting may only arrive when it is over, so nothing is known after the last one.
+  const known = Math.max(0, ...still.map(([, b]) => b));
+  const seated = quarters(quiet.filter(([t]) => t >= known || still.some(([a, b]) => t >= a + SETTLE_SIT && t < b)));
+  // If they cover very little of the quiet time, something is missing.
+  return settled(seated.length * 4 >= all.length ? seated : all, workouts);
+}
+
+/** Minutes awake without moving, or null if they are not known. `still` as above. */
+function sitting(day, nextDay, still) {
+  const main = mainSleep(day);
+  if (!main || !still.length) return null;
+  const to = mainSleep(nextDay)?.start ?? dayStart(addDays(day.date, 1));
+  const shared = (a, b, c, d) => Math.max(0, Math.min(b, d) - Math.max(a, c));
+  const naps = day.sleeps.filter((s) => s !== main);
+  return Math.round(still.reduce((sum, [a, b]) => {
+    const [x, y] = [Math.max(a, main.end), Math.min(b, to)];
+    return y > x ? sum + y - x - naps.reduce((n, s) => n + shared(x, y, s.start, s.end), 0) : sum;
+  }, 0) / MIN);
+}
+
+/**
+ * Leaves out the time after a workout until the pulse is back to the usual of the day for two
+ * quarter hours, which takes longer after a hard one. After three hours it counts again.
+ */
+function settled(windows, workouts) {
+  const after = (w, x) => w.start >= x.start && w.start < x.end + LONGEST_RECOVERY;
+  const quiet = windows.filter((w) => !workouts.some((x) => after(w, x))).map((w) => w.bpm);
+  // Without an hour to compare with, an hour of rest has to do.
+  const calm = quiet.length >= 4 ? percentile(quiet, 0.5) + RECOVERED : null;
+  const until = workouts.map((x) => {
+    const rest = windows.filter((w) => after(w, x));
+    const back = rest.find((w, i) => (calm == null ? w.start >= x.end + HOUR : Math.max(w.bpm, rest[i + 1]?.bpm ?? 0) <= calm));
+    return back?.start ?? x.end + LONGEST_RECOVERY;
+  });
+  return windows.filter((w) => !workouts.some((x, i) => w.start >= x.start && w.start < until[i]));
 }
 
 /**
@@ -199,27 +305,27 @@ const sleepPerformance = (days, age) => Object.fromEntries(Object.entries(sleepB
 
 /**
  * @param days day key -> {date, hrv, rhr, resp, temp, sleeps, workouts, rest, restStatus}
- * @param mix optional personal weights from personal.mjs: {day, signals}. Without it
- *   the scores are those of the Swift app, apart from the sleep need.
+ * @param mix optional personal weights from personal.mjs: {day, signals}
+ * @param from leaves out the days before this one, which takes less time
+ * @returns day key -> {date, night, daytime, share, z, score}. `share` is the weight of the day.
  */
-function analyze(days, performance = sleepPerformance(days), mix = null) {
+function analyze(days, performance = sleepPerformance(days), mix = null, from = '') {
   const keys = Object.keys(days).sort();
   const result = {};
   keys.forEach((key, i) => {
-    const earlier = keys.slice(0, i);
-    const night = nightScore(days[key], earlier.map((k) => days[k]), performance, mix);
-    const daytime = daytimeScore(days[key], earlier.map((k) => days[k].rest).filter(Boolean));
-    const share = mix?.day ?? 0.5;
-    const score = night.score != null && daytime.score != null
-      ? share * daytime.score + (1 - share) * night.score
-      : night.score ?? daytime.score;
-    result[key] = { date: key, night, daytime, score };
+    if (key < from) return;
+    const earlier = keys.slice(0, i).map((k) => days[k]);
+    const night = nightScore(days[key], earlier, performance, mix);
+    const daytime = daytimeScore(days[key], earlier.map((d) => d.rest).filter(Boolean));
+    // A morning says little about the whole day, so the day's weight grows with the time measured.
+    const share = (mix?.day ?? 0.5) * Math.min((days[key].rest?.length ?? 0) / FULL_DAY, 1);
+    const z = night.z != null && daytime.z != null ? combine([[daytime.z, share], [night.z, 1 - share]]) : night.z ?? daytime.z;
+    result[key] = { date: key, night, daytime, share, z, score: z == null ? null : scoreOf(z) };
   });
   return result;
 }
 
 function nightScore(today, history, performance, mix) {
-  const weight = (signal) => mix?.signals[signal] ?? SIGNALS[signal].weight;
   const read = (signal, day) => {
     const v = signal === 'sleep' ? performance[day.date] : day[signal];
     return v == null || (signal === 'hrv' && v <= 0) ? null : v;
@@ -228,22 +334,27 @@ function nightScore(today, history, performance, mix) {
   let nights = 0;
   for (const [signal, s] of Object.entries(SIGNALS)) {
     const scale = s.log ? Math.log : (x) => x;
-    const past = history.map((d) => read(signal, d)).filter((v) => v != null).slice(-BASELINE_NIGHTS).map(scale);
-    if (signal === 'hrv' || signal === 'rhr') nights = Math.max(nights, past.length);
+    const past = history.map((d) => read(signal, d)).filter((v) => v != null).map(scale);
+    if (signal === 'hrv' || signal === 'rhr') nights = Math.max(nights, Math.min(past.length, BASELINE_NIGHTS));
     const value = read(signal, today);
     if (value == null || past.length < MIN_BASELINE) continue;
-    const m = mean(past);
-    const z = (scale(value) - m) / Math.max(sd(past), s.minSD);
-    components.push({ signal, value, typical: s.log ? Math.exp(m) : m, score: scoreOf(z * s.direction) });
+    const typical = normal(past, BASELINE_NIGHTS);
+    const z = (s.direction * (scale(value) - typical)) / Math.max(swing(past.slice(-BASELINE_NIGHTS), s.typical), s.least);
+    components.push({ signal, value, typical: s.log ? Math.exp(typical) : typical, z, score: scoreOf(z) });
   }
   // Sleep, breathing and temperature alone say too little about stress.
   if (!components.some((c) => c.signal === 'hrv' || c.signal === 'rhr')) {
-    return { score: null, components, nights };
+    return { z: null, score: null, sick: false, components, nights };
   }
-  const total = components.reduce((a, c) => a + weight(c.signal), 0);
-  const sum = components.reduce((a, c) => a + c.score * weight(c.signal), 0);
-  return { score: sum / total, components, nights };
+  const z = combine(components.map((c) => [c.z, mix?.signals[c.signal] ?? SIGNALS[c.signal].weight]));
+  return { z, score: scoreOf(z), sick: looksSick(components), components, nights };
 }
+
+/**
+ * Whether skin temperature, breathing and resting pulse were all up by a usual swing, which fits
+ * an illness better than stress. On ordinary nights that happens about once in 60.
+ */
+const looksSick = (components) => ['temp', 'resp', 'rhr'].every((signal) => components.find((c) => c.signal === signal)?.z >= SICK);
 
 /** A night signal as people read it. Sleep comes in hours. */
 function nightValue(day, signal) {
@@ -257,50 +368,81 @@ function nightReading(days, key, signal, components = []) {
   let usual = part?.typical ?? null;
   // Sleep is scored as a share of what was needed, but hours say more.
   if (part && signal === 'sleep') {
-    usual = mean(Object.keys(days).filter((k) => k < key).sort().map((k) => nightValue(days[k], signal)).filter((v) => v != null).slice(-BASELINE_NIGHTS));
+    usual = normal(Object.keys(days).filter((k) => k < key).sort().map((k) => nightValue(days[k], signal)).filter((v) => v != null), BASELINE_NIGHTS);
   }
   return { value: nightValue(days[key], signal), usual, score: part?.score ?? null, part };
 }
 
 function daytimeScore(day, earlier) {
-  const empty = (status, extra = {}) => ({ status, score: null, windows: [], episodes: [], typical: null, ...extra });
+  const empty = (status, extra = {}) => ({ status, z: null, score: null, windows: [], episodes: [], typical: null, ...extra });
   if (!day.rest) return empty(day.restStatus ?? 'noHeartRate');
 
-  const base = earlier.filter((r) => r.length >= MIN_DAY_WINDOWS).slice(-BASELINE_DAYS);
+  const usable = earlier.filter((r) => r.length >= MIN_DAY_WINDOWS);
+  const base = usable.slice(-BASELINE_DAYS);
   if (base.length < MIN_BASELINE) return empty('calibrating', { days: base.length });
 
   const pooled = base.flat();
   const typical = percentile(pooled.map((w) => w.bpm), 0.5);
-  const bySlot = Array.from({ length: SLOTS }, (_, slot) => {
-    const near = pooled.filter((w) => Math.abs(w.slot - slot) <= SLOT_REACH).map((w) => w.bpm);
-    return near.length >= MIN_SLOT_WINDOWS ? percentile(near, 0.5) : typical;
-  });
-  const deviation = (w) => w.bpm - bySlot[w.slot];
+  const bySlot = [];
+  for (const w of pooled) (bySlot[w.slot] ??= []).push(w.bpm);
+  const known = [];
+  /** The usual pulse at a time of day. Where there is little to go by, it looks further around. */
+  const usual = (slot) => (known[slot] ??= around(slot));
+  const around = (slot) => {
+    for (const reach of [SLOT_REACH, 2 * SLOT_REACH, 4 * SLOT_REACH]) {
+      const near = bySlot.slice(Math.max(0, slot - reach), slot + reach + 1).flat();
+      if (near.length >= MIN_SLOT_WINDOWS) return percentile(near, 0.5);
+    }
+    return typical;
+  };
+  const deviation = (w) => w.bpm - usual(w.slot);
+  /** How far whole days were from that on average, up to a time of day. */
+  const levels = (until) => usable.slice(-BASELINE_DAYS - OLDER).map((r) => r.filter((w) => w.slot <= until))
+    .map((r) => (r.length >= MIN_DAY_WINDOWS ? mean(r.map(deviation)) : null));
+  const last = Math.max(0, ...day.rest.map((w) => w.slot));
+  const recent = (list) => list.slice(-BASELINE_DAYS).filter((v) => v != null);
+  /** The normal level, see normal(). Days that were too short are left out. */
+  const normalOf = (list) => { const now = recent(list); return normal([...list.slice(0, -BASELINE_DAYS).filter((v) => v != null), ...now], now.length); };
+
   const deviations = pooled.map(deviation);
-  const spread = Math.max((percentile(deviations, 0.75) - percentile(deviations, 0.25)) / 1.349, 3);
-  const windows = day.rest.map((w) => ({ ...w, score: scoreOf(deviation(w) / spread) }));
+  const spread = Math.max((percentile(deviations, 0.75) - percentile(deviations, 0.25)) / 1.349, 3) * Math.sqrt(1 + 1 / base.length);
+  const whole = levels(Infinity);
+  const drift = normalOf(whole) - mean(recent(whole)); // how much older days move the normal
+  const rate = (w) => { const z = (deviation(w) - drift) / spread; return { ...w, z, score: scoreOf(z) }; };
+  const windows = day.rest.map(rate);
 
   // The whole day is compared with the same hours of earlier days.
-  let score = null;
-  if (day.rest.length >= MIN_DAY_WINDOWS) {
-    const lastSlot = Math.max(...day.rest.map((w) => w.slot));
-    const means = base
-      .map((r) => r.filter((w) => w.slot <= lastSlot))
-      .filter((r) => r.length >= MIN_DAY_WINDOWS)
-      .map((r) => mean(r.map(deviation)));
-    if (means.length >= MIN_BASELINE) {
-      score = scoreOf((mean(day.rest.map(deviation)) - mean(means)) / Math.max(sd(means), 2));
-    }
+  let z = null;
+  const same = levels(last);
+  if (day.rest.length >= MIN_DAY_WINDOWS && recent(same).length >= MIN_BASELINE) {
+    z = (mean(day.rest.map(deviation)) - normalOf(same)) / Math.max(swing(same.filter((v) => v != null).slice(-OWN), DAY_SWING), 2);
   }
-  return { status: score == null ? 'tooLittleRest' : 'ready', score, windows, episodes: episodesIn(windows), typical };
+  const episodes = episodesIn(windows, rareLevel(usable.slice(-OWN).map((r) => held(r.map(rate)))));
+  return { status: z == null ? 'tooLittleRest' : 'ready', z, score: z == null ? null : scoreOf(z), windows, episodes, typical };
 }
 
-/** Runs of at least 45 minutes at a high level. */
-function episodesIn(windows) {
+/** The highest level that lasted for 45 minutes in a row, as z. */
+function held(windows) {
+  let best = null;
+  for (let i = 2; i < windows.length; i++) {
+    const three = windows.slice(i - 2, i + 1);
+    if (three[2].start - three[0].start === 2 * WINDOW) best = Math.max(best ?? -Infinity, Math.min(...three.map((w) => w.z)));
+  }
+  return best;
+}
+
+/** The level that is held for 45 minutes on only about one day in 20, going by earlier days. */
+function rareLevel(days) {
+  const known = days.filter((v) => v != null);
+  return known.length < MIN_BASELINE ? 2 : Math.min(mean(known) + RARE * swing(known, HELD_SWING), 3);
+}
+
+/** Stretches at a high level that got to `level` for at least 45 minutes. */
+function episodesIn(windows, level) {
   const out = [];
   let run = [];
   const close = () => {
-    if (run.length >= MIN_EPISODE_WINDOWS) {
+    if ((held(run) ?? -Infinity) >= level) {
       out.push({ start: run[0].start, end: run.at(-1).start + WINDOW, bpm: mean(run.map((w) => w.bpm)) });
     }
     run = [];
@@ -316,11 +458,16 @@ function episodesIn(windows) {
 
 // MARK: Check-ins, {t, level 1-5, score}
 
-function measuredAt(t, results) {
-  const windows = results[dayKey(t)]?.daytime.windows ?? [];
-  const near = windows.filter((w) => w.start + WINDOW > t - 45 * MIN && w.start < t + 15 * MIN);
-  return near.length ? mean(near.map((w) => w.score)) : null;
+/** What was measured around a moment, and the day it belongs to: {date, z, score} or null. */
+function momentAt(t, results) {
+  // After midnight it can still be the day before.
+  for (const date of [dayKey(t), addDays(dayKey(t), -1)]) {
+    const near = (results[date]?.daytime.windows ?? []).filter((w) => w.start + WINDOW > t - 45 * MIN && w.start < t + 15 * MIN);
+    if (near.length) return { date, z: mean(near.map((w) => w.z)), score: mean(near.map((w) => w.score)) };
+  }
+  return null;
 }
+const measuredAt = (t, results) => momentAt(t, results)?.score ?? null;
 
 function agreement(checkIns) {
   const pick = (test) => checkIns.filter((c) => test(c.level) && c.score != null).map((c) => c.score);
@@ -340,9 +487,12 @@ function agreement(checkIns) {
 
 
 const API = 'https://health.googleapis.com/v4/users/me/dataTypes/';
-const HOUR = 3_600_000;
 const NIGHT_DAYS = 35;
 const HEART_DAYS = 20;
+const FIRST_NIGHTS = 92; // as long as there is nothing older, as the score also looks at older nights
+const KEPT_DAYS = 120;
+const WAITING = 8; // days. A band keeps its readings for about a week, so until then they can still arrive
+const RULES = 2; // goes up when quarter hours are worked out differently, so they are loaded again
 
 // MARK: Requests
 
@@ -352,7 +502,7 @@ class HealthError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-async function get(api, url) {
+async function get(api, url, send) {
   for (let attempt = 0; ; attempt++) {
     // Google allows unverified apps 2.5 requests per second.
     const slot = Math.max(nextSlot, Date.now());
@@ -360,7 +510,8 @@ async function get(api, url) {
     await api.wait(slot - Date.now());
     const value = await api.token();
     if (!value) throw new HealthError(401, 'Signed out');
-    const response = await api.fetch(url, { headers: { Authorization: `Bearer ${value}` } });
+    const headers = { Authorization: `Bearer ${value}` };
+    const response = await api.fetch(url, send ? { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(send) } : { headers });
     if (response.ok) return response.json();
     if ((response.status === 429 || response.status >= 500) && attempt < 4) {
       await api.wait(Math.min(Number(response.headers.get('Retry-After')) * 1000 || 2000 * 2 ** attempt, 30_000));
@@ -410,6 +561,34 @@ async function samples(api, payload, value, from, to) {
   const all = await points(api, payload, 'sample_time.physical_time', iso(from), iso(to), (p) => [Date.parse(p.sampleTime?.physicalTime), number(p[value])]);
   return all.filter(([t, v]) => t && v != null);
 }
+
+/** The average heart rate of each minute, worked out by Google. A small part of the data that every single reading needs. */
+async function heartByMinute(api, from, to) {
+  const out = [];
+  let page = '';
+  do {
+    const json = await get(api, `${API}heart-rate/dataPoints:rollUp`, {
+      range: { startTime: iso(from), endTime: iso(to) }, windowSize: '60s', pageSize: api.pageSize ?? 10_000, ...(page && { pageToken: page }),
+    });
+    for (const p of json.rollupDataPoints ?? []) out.push([Date.parse(p.startTime), number(p.heartRate?.beatsPerMinuteAvg)]);
+    page = json.nextPageToken ?? '';
+  } while (page);
+  return out.filter(([t, v]) => t && v).sort((a, b) => a[0] - b[0]);
+}
+let byMinute = true; // until Google refuses
+async function heartRate(api, from, to) {
+  if (!(to > from)) return [];
+  if (byMinute) {
+    try {
+      const minutes = await heartByMinute(api, from, to);
+      if (minutes.length) return minutes; // otherwise make sure that there really is nothing
+    } catch (e) {
+      if (![400, 404, 405, 501].includes(e.status)) throw e;
+      byMinute = false;
+    }
+  }
+  return minuteMeans(await samples(api, 'heartRate', 'beatsPerMinute', from, to));
+}
 async function daily(api, payload, value, from, to) {
   const all = await points(api, payload, 'date', from, to);
   return all.map((p) => [dateKey(p.date), number(p[value])]).filter(([k, v]) => k && v != null);
@@ -430,10 +609,10 @@ function parseSleep(p) {
 
 /**
  * Updates `days` in place. Finished days are loaded once, today and yesterday
- * every time. Raw heart rate is reduced to quarter hours and not kept.
+ * every time. Heart rate is reduced to quarter hours and not kept.
  *
  * @param api {token, fetch, wait, pageSize?}
- * @param options.fitness also load what only the body age needs: cardio fitness, and
+ * @param options.fitness also load what only the fitness age needs: cardio fitness, and
  *   step totals of days that were finished before step totals were kept
  * @param options.cache minute values per day, {key: {heart, steps}}. With it only
  *   what is new since the last time is loaded.
@@ -442,7 +621,8 @@ function parseSleep(p) {
 async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS, heartDays = HEART_DAYS, nights = true, fitness = true, cache = {} } = {}) {
   const today = dayKey(Date.now());
   const tomorrow = addDays(today, 1);
-  const first = addDays(today, -(nightDays - 1));
+  const known = nightDays < NIGHT_DAYS || Object.keys(days).some((k) => k < addDays(today, -NIGHT_DAYS));
+  const first = addDays(today, -((known ? nightDays : FIRST_NIGHTS) - 1));
   const nightFrom = dayStart(first) - 12 * HOUR;
   const problems = [];
   const day = (key) => (key >= first && key <= today ? (days[key] ??= { date: key }) : null);
@@ -482,7 +662,7 @@ async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS, heartD
         try {
           store('vo2', await daily(api, 'dailyVo2Max', 'vo2Max', first, tomorrow));
         } catch (e) {
-          // Only the body age uses it, so a refusal must not stop everything else.
+          // Only the fitness age uses it, so a refusal must not stop everything else.
           throw e.status === 403 ? new HealthError(400, e.message) : e;
         }
       });
@@ -499,42 +679,64 @@ async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS, heartD
     });
   }
 
-  const open = Array.from({ length: heartDays }, (_, i) => addDays(today, -i)).filter((k) => !days[k]?.final || (fitness && days[k].steps === undefined));
+  const open = Array.from({ length: heartDays }, (_, i) => addDays(today, -i)).filter((k) => days[k]?.final !== RULES || (fitness && days[k].steps === undefined));
+  /** Heart rate and steps, added to what is known already. */
+  const load = async (from, to, known = { heart: [], steps: [] }) => {
+    // The last known minute may have been incomplete, so it is loaded again.
+    const since = (list) => list.at(-1)?.[0] ?? from;
+    const join = (list, fresh) => (fresh.length ? [...list.filter(([t]) => t < fresh[0][0]), ...fresh] : list);
+    const heart = join(known.heart, await heartRate(api, since(known.heart), to));
+    const fresh = await points(api, 'steps', 'interval.start_time', iso(since(known.steps)), iso(to),
+      // A missing count means the band was worn without any steps.
+      (p) => [Date.parse(p.interval?.startTime), number(p.count) ?? 0]);
+    return { heart, steps: join(known.steps, fresh.filter(([t]) => t).sort((x, y) => x[0] - y[0])) };
+  };
+  // When the user did not move. The score works without it, so a refusal changes nothing else.
+  let still = [];
+  let sure = true;
+  if (open.length) {
+    try {
+      still = (await points(api, 'sedentaryPeriod', 'interval.start_time', iso(dayStart(open.at(-1))), iso(Date.now()),
+        (p) => [Date.parse(p.interval?.startTime), Date.parse(p.interval?.endTime)])).filter(([a, b]) => b > a);
+    } catch (e) {
+      if (e.status === 401 || !e.status) throw e;
+      sure = e.status < 500 && e.status !== 429; // otherwise try again next time
+    }
+  }
+  /** Whether there is anything from a later day. Before that, the rest of a day may still be in the band. */
+  const arrived = (key) => Object.keys(days).some((k) => k > key && days[k].worn > 0);
   let failed = false;
-  for (const [i, key] of open.entries()) {
+  for (const [i, key] of open.entries()) { // the newest first
+    if (key < addDays(today, -1) && days[key]?.worn === 0 && !arrived(key)) continue; // still nothing new
     progress(`Loading heart rate, day ${i + 1} of ${open.length}…`, (i + 1) / (open.length + 1));
     try {
-      const from = dayStart(key);
-      const to = Math.min(dayStart(addDays(key, 1)), Date.now());
-      const known = cache[key] ?? { heart: [], steps: [] };
-      // The last known minute may have been incomplete, so it is loaded again.
-      const since = (list) => list.at(-1)?.[0] ?? from;
-      const join = (list, fresh) => (fresh.length ? [...list.filter(([t]) => t < fresh[0][0]), ...fresh] : list);
-      const heart = join(known.heart, minuteMeans(await samples(api, 'heartRate', 'beatsPerMinute', since(known.heart), to)));
-      const fresh = await points(api, 'steps', 'interval.start_time', iso(since(known.steps)), iso(to),
-        // A missing count means the band was worn without any steps.
-        (p) => [Date.parse(p.interval?.startTime), number(p.count) ?? 0]);
-      const steps = join(known.steps, fresh.filter(([t]) => t).sort((x, y) => x[0] - y[0]));
-      cache[key] = { heart, steps };
+      const next = addDays(key, 1);
+      const midnight = dayStart(next);
+      const { heart, steps } = cache[key] = await load(dayStart(key), Math.min(midnight, Date.now()), cache[key]);
+      // A day lasts until falling asleep, which can be after midnight.
+      const bed = mainSleep(days[next])?.start ?? 0;
+      const late = bed > midnight ? cache[next] ?? await load(midnight, bed) : { heart: [], steps: [] };
       const d = day(key);
       d.steps = steps.reduce((a, [, n]) => a + n, 0);
       d.worn = heart.length; // minutes
       delete d.rest;
+      const sat = still.filter(([a, b]) => b > dayStart(key) && a < Math.max(bed, midnight));
+      d.sat = sitting(d, days[next], sat);
       if (!heart.length) d.restStatus = 'noHeartRate';
       else if (!steps.length) d.restStatus = 'noMovementData';
       else {
         delete d.restStatus;
-        d.rest = restWindows(d, days[addDays(key, 1)], smoothed(heart), steps, maxHR);
+        d.rest = restWindows(d, days[next], smoothed([...heart, ...late.heart]), [...steps, ...late.steps], maxHR, sat);
       }
       // The next night decides when this day ended, so it stays open until then.
-      d.final = key < addDays(today, -1);
+      d.final = key < addDays(today, -1) && sure && (arrived(key) || key < addDays(today, -WAITING)) && RULES;
     } catch (e) {
       if (e.status === 401 || e.status === 403 || !e.status) throw e;
       failed = true;
     }
   }
   if (failed) problems.push('heart rate on some days');
-  for (const key of Object.keys(days)) if (key < addDays(today, -60)) delete days[key];
+  for (const key of Object.keys(days)) if (key < addDays(today, -KEPT_DAYS)) delete days[key];
   for (const key of Object.keys(cache)) if (key < addDays(today, -1)) delete cache[key];
   return problems;
 }
@@ -742,7 +944,7 @@ const secret = {
 
 function load() {
   // `connected` repeats what the Keychain knows, as that can be closed while the phone is locked.
-  const blank = { days: {}, cache: {}, age: '', syncedAt: 0, nightsAt: 0, connected: false, mix: null };
+  const blank = { days: {}, cache: {}, age: '', syncedAt: 0, nightsAt: 0, connected: false, mix: null, alerts: { on: false, times: [] }, told: null };
   try { return { ...blank, ...JSON.parse(files.readString(path)) }; } catch { return blank; }
 }
 let data = load();
@@ -785,8 +987,9 @@ const api = {
     if (answer.error === 'invalid_grant') { signOut(); return null; }
     throw Object.assign(new Error(answer.error_description ?? answer.error ?? 'Google did not answer'), { refused: !!answer.error });
   },
-  async fetch(url, { headers }) {
+  async fetch(url, { method, headers, body }) {
     const request = new Request(url);
+    if (body) { request.method = method; request.body = body; }
     request.headers = headers;
     request.timeoutInterval = 20;
     const text = await request.loadString();
@@ -801,6 +1004,10 @@ const api = {
   },
 };
 
+/** Whether the last weeks were worked out by an earlier version of this script. */
+const outdated = () => Object.values(data.days).some((d) => d.final === true);
+
+const RECENT = 8; // days to look at. Finished ones are not loaded again
 /** @param everything reload all days, otherwise only what is new */
 async function update(everything) {
   const today = dayKey(Date.now());
@@ -809,7 +1016,7 @@ async function update(everything) {
     || (data.days[today]?.hrv == null && Date.now() - data.nightsAt > 45 * MINUTE);
   if (everything) data.cache = {};
   await sync(data.days, 208 - 0.7 * (Number(data.age) || 30), (text) => console.log(text), api, {
-    nights, fitness: false, nightDays: everything ? NIGHT_DAYS : 3, heartDays: everything ? HEART_DAYS : 3, cache: data.cache,
+    nights, fitness: false, nightDays: everything ? NIGHT_DAYS : RECENT, heartDays: everything ? HEART_DAYS : RECENT, cache: data.cache,
   });
   if (nights) data.nightsAt = Date.now();
   data.syncedAt = Date.now();
@@ -937,8 +1144,8 @@ function column(parent, width, height, spacing = 0) {
 
 /** What to show today. */
 function summary() {
-  const today = dayKey(Date.now());
-  const result = analyze(data.days, sleepPerformance(data.days, data.age), data.mix)[today];
+  const today = wakingDay(Date.now());
+  const result = analyze(data.days, sleepPerformance(data.days, data.age), data.mix, today)[today];
   const until = data.cache[today]?.heart.at(-1)?.[0];
   const base = { today, result, until };
   if (!data.connected) return { ...base, title: 'Tap to sign in', hint: 'Google sign-in needed' };
@@ -947,7 +1154,7 @@ function summary() {
     return { ...base, title: 'No score yet', hint: days == null ? 'Waiting for data from your Fitbit' : `Learning your normal: ${days} of 5 days` };
   }
   const level = levelOf(result.score);
-  return { ...base, level, score: Math.round(result.score), title: VERDICT[level] };
+  return { ...base, level, score: Math.round(result.score), title: result.night.sick ? 'Maybe getting sick' : VERDICT[level] };
 }
 
 function picture(width, height, paint) {
@@ -1069,7 +1276,7 @@ function drawLarge(w, s, size) {
   const words = top.addStack();
   words.layoutVertically();
   words.spacing = 1;
-  text(words, s.score == null ? s.title : `Stress is ${s.title.toLowerCase()}`, 14);
+  text(words, s.score == null || s.result.night.sick ? s.title : `Stress is ${s.title.toLowerCase()}`, 14);
   if (s.hint) text(words, s.hint, 12, SOFT, 2);
   if (s.until) text(words, `As of ${time(s.until)}`, 12, SOFT);
   if (known) text(words, compared ? 'Last night, with your usual' : 'Last night', 12, SOFT);
@@ -1119,13 +1326,14 @@ function drawAccessory(w, family, s) {
   } else text(w, `Stress ${s.score ?? '–'}`, 14);
 }
 
-function build(family) {
-  const s = summary();
+function build(family, s) {
   const size = sizes();
   const w = new ListWidget();
   w.url = `${RUN}?show=1`;
   // A request, not a promise: iOS decides when widgets refresh.
-  w.refreshAfterDate = new Date(Date.now() + 30 * MINUTE);
+  // Between 1:00 and 6:00 there is nothing new, so it rests.
+  const hour = new Date().getHours();
+  w.refreshAfterDate = hour >= 1 && hour < 6 ? atTime(dayKey(Date.now()), '06:00') : new Date(Date.now() + 30 * MINUTE);
   if (family.startsWith('accessory')) { drawAccessory(w, family, s); return w; }
   const glow = new LinearGradient();
   glow.colors = [new Color(GLOW[s.level ?? 'usual']), new Color('#1a120c')];
@@ -1136,6 +1344,113 @@ function build(family) {
   w.setPadding(size.edge, size.edge, size.edge, size.edge);
   ({ small: drawSmall, medium: drawMedium }[family] ?? drawLarge)(w, s, size);
   return w;
+}
+
+// MARK: Alerts and reminders
+//
+// iOS keeps the reminders and shows them on time, so nothing has to run for that. Whenever the
+// widget updates, which it does anyway, it puts the newest score into the next reminders and
+// looks for something that is worth an alert.
+
+const BEST_TIMES = ['13:00', '20:00'];
+const AHEAD = 3; // days. So the reminders end by themselves when the widget is gone
+const [EARLIEST, LATEST] = [8, 22]; // hours in which alerts may come
+const MOST_ALERTS = 2; // for high stress, per day
+const ALERT_GAP = 3 * 60 * MINUTE; // between two alerts, and how old news may be
+
+/** '13:00' on a day, as a Date. */
+function atTime(day, clock) {
+  const date = new Date(dayStart(day));
+  date.setHours(...clock.split(':').map(Number), 0, 0);
+  return date;
+}
+
+async function post(id, title, body, date) {
+  const n = new Notification();
+  n.identifier = key(id);
+  n.threadIdentifier = 'stress-widget';
+  n.title = title;
+  n.body = body;
+  n.sound = 'default';
+  n.openURL = `${RUN}?show=1`;
+  if (date) n.setTriggerDate(date);
+  await n.schedule();
+}
+
+/** Plans the reminders of the next days again. Today's carry the score that is known now. */
+async function remind(s) {
+  const wanted = {};
+  for (let i = 0; i < AHEAD; i++) {
+    const day = addDays(dayKey(Date.now()), i);
+    for (const clock of data.alerts.times) if (atTime(day, clock) > Date.now()) wanted[`reminder.${day}.${clock}`] = [day, atTime(day, clock)];
+  }
+  const ours = (await Notification.allPending()).map((n) => n.identifier).filter((id) => id.startsWith(key('reminder.')));
+  const old = ours.filter((id) => !Object.keys(wanted).some((w) => key(w) === id));
+  if (old.length) await Notification.removePending(old);
+  for (const [id, [day, date]] of Object.entries(wanted)) {
+    if (day === s.today && s.score != null) await post(id, `Stress ${s.score}: ${s.title.toLowerCase()}`, `${s.until ? `As of ${time(s.until)}, with 50 as your normal. ` : ''}How do you feel? Open Stress and tap + to check in.`, date);
+    else await post(id, 'Time to check your stress', 'Tap to see your score. Then open Stress and tap + to say how you feel.', date);
+  }
+}
+
+/** An alert for high stress that lasts, or signs of an illness. Each one comes once. */
+async function alertFor(s, quietly) {
+  const now = Date.now();
+  const told = data.told?.day === s.today ? data.told : { day: s.today, sick: false, until: 0, at: 0, count: 0 };
+  const awake = new Date(now).getHours() >= EARLIEST && new Date(now).getHours() < LATEST;
+  if (s.result?.night.sick && !told.sick && (awake || quietly)) {
+    if (!quietly) await post('sick', 'You may be getting sick', 'Skin temperature, breathing and pulse were all up last night. Alcohol or a hot room can do this too.');
+    told.sick = true;
+  }
+  const last = s.result?.daytime.episodes.at(-1);
+  // The same stretch can grow with later data. That is no news.
+  if (last && last.start >= told.until) {
+    const due = awake && last.end > now - ALERT_GAP && told.at < now - ALERT_GAP && told.count < MOST_ALERTS;
+    if (due && !quietly) {
+      await post('high', 'Your stress is unusually high', `${time(last.start)} to ${time(last.end)}, around ${Math.round(last.bpm)} bpm while sitting. A short break can help.`);
+      Object.assign(told, { at: now, count: told.count + 1 });
+    }
+    if (due || quietly) told.until = last.end;
+  }
+  data.told = told;
+}
+
+/** @param quietly the user is looking at the score right now, so an alert would say nothing new */
+async function notify(s, quietly) {
+  try {
+    if (data.alerts.on) await alertFor(s, quietly);
+    await remind(s);
+    save();
+  } catch (e) { console.log(String(e)); } // never keeps the widget from drawing
+}
+
+async function chooseAlerts() {
+  const { on, times } = data.alerts;
+  const spoken = (list) => list.map((clock) => time(atTime(dayKey(Date.now()), clock)));
+  const both = (alerts, list) => [alerts && 'alerts', ...spoken(list)].filter(Boolean).join(', ');
+  const choice = await say('Alerts and reminders', `Alerts come when your stress stays unusually high, or when you may be getting sick. Reminders show your score at set times.\n\nNow: ${both(on, times) || 'all off'}`,
+    `Recommended: ${both(true, BEST_TIMES)}`, 'Only alerts', 'Choose my own times', 'Turn everything off', 'Back');
+  if (choice === 4) return;
+  let chosen = [{ on: true, times: BEST_TIMES }, { on: true, times: [] }, null, { on: false, times: [] }][choice];
+  if (!chosen) {
+    const count = await say('How many reminders a day?', 'Next, pick a time for each of them.', '1', '2', '3', '4') + 1;
+    const own = [];
+    for (let i = 0; i < count; i++) {
+      const picker = new DatePicker();
+      picker.minuteInterval = 5;
+      picker.initialDate = atTime(dayKey(Date.now()), times[i] ?? ['13:00', '20:00', '10:00', '17:00'][i]);
+      const picked = await picker.pickTime();
+      own.push(`${String(picked.getHours()).padStart(2, '0')}:${String(picked.getMinutes()).padStart(2, '0')}`);
+    }
+    chosen = { times: [...new Set(own)].sort(), on: await say('Alerts as well?', 'When your stress stays unusually high, or when you may be getting sick.', 'Yes', 'No') === 0 };
+  }
+  data.alerts = chosen;
+  save();
+  await notify(summary(), true);
+  if (!chosen.on && !chosen.times.length) { await say('All off', 'There are no more alerts and reminders.'); return; }
+  // Also makes iOS ask for permission, which only works while the app is open.
+  await post('test', 'This is how it looks', `On: ${both(chosen.on, chosen.times)}`);
+  await say('Saved', `On: ${both(chosen.on, chosen.times)}\n\nIf your iPhone asks, allow notifications for Scriptable. A first one was sent just now as a test.`);
 }
 
 // MARK: Run
@@ -1150,28 +1465,36 @@ if (config.runsInApp) {
     const taken = takeMix(asked.mix);
     await say(taken ? 'Your widget is up to date' : 'That did not work', taken ? 'It now mixes the body signals the same way as your tracker.' : 'Please open the tracker and send it again.');
     show = taken && data.connected;
-  } else if (asked.error) await say('Not connected', 'Google sign-in was cancelled.');
+  } else if (asked.alerts && secret.get('refresh')) await chooseAlerts();
+  else if (asked.error) await say('Not connected', 'Google sign-in was cancelled.');
   else if (!secret.get('refresh')) { await setUp(); show = false; }
   else if (!show) {
-    const choice = await say('Stress widget', 'Add it to your Home Screen as a Scriptable widget and choose this script.', 'Show my stress', 'Reload the last weeks', 'Sign in again', 'Remove everything from this phone');
-    show = choice < 2;
-    everything = choice === 1;
-    if (choice === 2) await setUp();
-    if (choice === 3) {
+    const choice = await say('Stress widget', 'Add it to your Home Screen as a Scriptable widget and choose this script.', 'Show my stress', 'Alerts and reminders', 'Reload the last weeks', 'Sign in again', 'Remove everything from this phone');
+    show = choice === 0 || choice === 2;
+    everything = choice === 2;
+    if (choice === 1) await chooseAlerts();
+    if (choice === 3) await setUp();
+    if (choice === 4) {
+      data.alerts = { on: false, times: [] };
+      await notify(summary(), true);
       ['client', 'secret', 'refresh', 'access', 'state'].forEach(secret.remove);
       if (files.fileExists(path)) files.remove(path);
       await say('Removed', 'You can now delete the widget and this script.');
     }
   }
   if (show) {
-    try { await update(everything || !data.syncedAt); } catch (e) {
+    try { await update(everything || !data.syncedAt || outdated()); } catch (e) {
       await say('Could not update', e.status === 403 ? `Google refused access. Is the Google Health API switched on in your project? (${e.message})` : e.status === 401 ? 'Your Google sign-in ended. Run this script and sign in again.' : e.refused || e.status ? `Google answered: ${e.message}` : 'No connection to Google. This is the last saved state.');
     }
-    await build('large').presentLarge();
+    const s = summary();
+    await notify(s, true);
+    await build('large', s).presentLarge();
   }
 } else {
   // On any problem the widget keeps showing the last saved state and its time.
   try { if (data.connected && data.syncedAt) await update(false); } catch (e) { console.log(String(e)); }
-  Script.setWidget(build(config.widgetFamily ?? 'small'));
+  const s = summary();
+  await notify(s, false);
+  Script.setWidget(build(config.widgetFamily ?? 'small', s));
 }
 Script.complete();

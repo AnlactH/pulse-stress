@@ -1,4 +1,4 @@
-import { addDays, analyze, dayKey, measuredAt, sleepPerformance } from './engine.mjs';
+import { addDays, analyze, dayOf, measuredAt, sleepPerformance, wakingDay } from './engine.mjs';
 import { api, finishSignIn, forgetToken, pasteCode, secret, setSecret, signIn, signOut, signedIn, snapshot, staysSignedIn, takeAnswer } from './health.mjs';
 import { sync } from './sync.mjs';
 import { ageOn, learnMix } from './personal.mjs';
@@ -6,18 +6,18 @@ import { demoData } from './demo.mjs';
 import { glow } from './draw.mjs';
 import { haptics } from './haptic.mjs';
 import { pack, unpack } from './move.mjs';
-import { COLUMNS, columns, daysAgo, esc, mood, page, pin, welcome } from './screens.mjs';
+import { ageNote, columns, daysAgo, esc, mood, page, pin, welcome } from './screens.mjs';
 
 const STORE = 'pulse-stress.data';
 const app = document.getElementById('app');
-const today = () => dayKey(Date.now());
+const today = () => wakingDay(Date.now());
 
 const load = () => {
   const blank = { clientId: '', age: '', birthday: '', sex: '', adjust: true, days: {}, checkIns: [], syncedAt: null, sentAt: null };
   try { return { ...blank, ...JSON.parse(localStorage.getItem(STORE)) }; } catch { return blank; }
 };
 const freshView = (picked = today()) => ({
-  tab: 'today', picked, organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null,
+  tab: 'today', picked, organ: null, part: null, metric: 'stress', range: 14, pick: null, week: null, cell: null,
   weight: 'hrv', how: null, study: null, row: null, nights: null, sheet: false, saved: null, // saved: time of the check-in just made
 });
 let data = load();
@@ -85,11 +85,12 @@ function bindDay() {
   const [line, label] = host.querySelectorAll('.pin');
   const [title, text] = label.querySelectorAll('text');
   const day = ui.picked;
+  const all = columns(results[day]);
   const known = [];
   let at = null;
   /** @returns whether the marker moved */
   const show = (column) => {
-    const next = Math.min(Math.max(column, 0), COLUMNS - 1);
+    const next = Math.min(Math.max(column, 0), all.length - 1);
     if (next === at) return false;
     const p = known[next] ??= pin(state(), next);
     line.style.transform = `translateX(${p.line}%)`;
@@ -105,14 +106,13 @@ function bindDay() {
     at = next;
     return true;
   };
-  const all = columns(results[day]);
   show(seen?.day === day ? seen.column : all.reduce((best, w, i) => (w && w.score > (all[best]?.score ?? -1) ? i : best), 0));
 
   const feel = haptics(host);
   let finger = null;
   const under = (event) => {
     const box = finger?.box ?? host.getBoundingClientRect();
-    return Math.floor(((event.clientX - box.left) / box.width) * COLUMNS);
+    return Math.floor(((event.clientX - box.left) / box.width) * all.length);
   };
   const step = (event) => { if (show(under(event))) feel.step(); };
   host.onpointerdown = (event) => {
@@ -235,8 +235,7 @@ const actions = {
   },
   saveAbout() { if (takeAbout('')) tell(demo ? 'Changed in the sample.' : 'Saved.'); },
   profile() {
-    const age = Number(document.getElementById('body-age').value);
-    if (!(age >= 1 && age <= 110)) { tell('Please enter your age or your birthday first.'); return; }
+    if (!document.getElementById('body-birthday').value) { tell('Please enter your birthday first.'); return; }
     note = null;
     if (takeAbout('body-')) render();
   },
@@ -258,7 +257,7 @@ const actions = {
     document.querySelector(ui.sheet ? '[data-feel]' : '.add')?.focus({ preventScroll: true });
   },
   undo() {
-    const last = data.checkIns.findLastIndex((c) => (ui.saved ? c.t === ui.saved : dayKey(c.t) === today()));
+    const last = data.checkIns.findLastIndex((c) => (ui.saved ? c.t === ui.saved : dayOf(c.t, data.days) === today()));
     if (last >= 0) data.checkIns.splice(last, 1);
     ui.saved = null;
     compute();
@@ -268,12 +267,12 @@ const actions = {
   openDay() { openDay(ui.pick ?? today()); },
 };
 
-/** Takes over age, birthday and sex from a form. The birthday decides the age. */
+/** Takes over birthday and sex from a form. The age follows from the birthday, see compute(). */
 function takeAbout(form) {
   const read = (name) => document.getElementById(form + name).value;
   if (read('birthday') && ageOn(read('birthday'), today()) == null) { tell('That birthday can’t be right. Please check the year.'); return false; }
+  if (data.birthday && !read('birthday')) data.age = ''; // taken out again
   data.birthday = read('birthday');
-  data.age = read('age') && String(Math.round(read('age')));
   data.sex = read('sex');
   compute();
   save();
@@ -313,6 +312,7 @@ const taps = {
   range: choose('range', Number),
   pick: choose('pick'),
   debt: choose('pick'), // the same day, tapped on the sleep debt
+  week: choose('week'),
   cell: choose('cell', (v) => [v.split(',')[0], Number(v.split(',')[1])]),
   weight: choose('weight'),
   how: toggle('how'),
@@ -343,12 +343,10 @@ function tap(event) {
   if (name !== 'do') [...app.querySelectorAll(`[data-${name}]`)].find((x) => x.dataset[name] === value && x.tabIndex >= 0)?.focus({ preventScroll: true });
 }
 app.addEventListener('click', tap);
-// The age above follows the birthday while it is being entered.
+// The age below follows the birthday while it is being entered.
 app.addEventListener('input', ({ target }) => {
   if (target.type !== 'date') return;
-  const field = document.getElementById(target.id.replace('birthday', 'age'));
-  field.readOnly = Boolean(target.value);
-  if (target.value) field.value = ageOn(target.value, today()) ?? '';
+  document.getElementById(target.id.replace('birthday', 'age')).textContent = ageNote(target.value, data.birthday ? '' : data.age);
 });
 // The frame around the current control only helps with a keyboard, so a tap takes it away.
 addEventListener('keydown', (event) => { if (event.key === 'Tab' || event.key.startsWith('Arrow')) document.body.dataset.keys = ''; }, true);

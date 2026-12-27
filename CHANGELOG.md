@@ -14,12 +14,38 @@ All notable changes to this project are documented here. The format is based on
 - **Personal stress score** in the web tracker: learns from the 1–5 check-ins how much each body
   signal should count. Only used when it predicts check-ins on unseen days better than the
   standard score, can be switched off, and can be sent to the widget.
+- **A more accurate stress score** in the web tracker and the widget. `SelfTest/web/accuracy.mjs`
+  measures it on invented people whose stress is known.
+  - Distances from the normal are added up before they become a score, so a high score is equally
+    rare for one reading, a night, a day and the total.
+  - At first, the usual swing leans on what is typical for people, as measured in studies. That fades
+    out over the first 30 nights, then only the own readings count. "How it works" shows how far it is.
+  - The normal also looks at the 60 nights or days before the latest ones, so stress that lasts for
+    weeks does not disappear. Days are kept for 120 instead of 60 days.
+  - A day goes from waking up to falling asleep, so check-ins after midnight count.
+  - After a workout, the time until the pulse has settled is left out, 30 minutes to 3 hours.
+  - The weight of the day grows until 6 hours at rest have been measured.
+  - Long high stretches are pointed out when they are rare for the person, about 1 day in 20.
+- **Alerts and reminders** from the widget, which looks at the score whenever iOS updates it. Alerts
+  come when stress stays unusually high or an illness is likely, at most a few a day and never at
+  night. Reminders show the newest score at set times. iOS keeps them, so nothing runs in between.
+- **Signs of an illness** in the web tracker and the widget: when skin temperature, breathing and
+  resting pulse are all up by a usual swing, they say so instead of naming stress.
+- **Sitting time** in the web tracker. The day score of the tracker and the widget now only looks at
+  times without movement, so chores that take few steps no longer count as stress.
+- **A guide, not a rule**: a note at the bottom of the settings about how much the scores can say, and
+  the studies behind usual swings, signs of illness and living with scores.
+- **Fitness age** is the new name of the body age in the web tracker. It shows a trend over 12 weeks,
+  and naps count as sleep.
+- The web tracker and the widget load the average heart rate of each minute instead of every single
+  reading. If Google refuses that, they load single readings as before.
 - **Sleep debt** in the web tracker: on each day, as its own chart under Trends, and explained under
   "How it works". It is what the last 14 nights are short of the need, and opens to show each night.
   The need depends on the age: the middle of the recommended hours, which is 8 h for adults,
   instead of 7.6 h for everyone. That moves stress scores by a few points at most.
-- A birthday in the settings of the web tracker keeps the age up to date. It stays on the phone.
-- **Research** on the score page of the web tracker: the 11 studies behind the formulas, what each
+- The web tracker asks for the birthday instead of the age, so the age stays right by itself. An age
+  that was saved before still counts until then. Both stay on the phone.
+- **Research** on the score page of the web tracker: the 19 studies behind the formulas, what each
   one found, and a link to it at PubMed.
 - The background of the web tracker follows the score of the open reading, from green when it is
   low to a soft red when it is high, without steps.
@@ -53,6 +79,9 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Web tracker and widget: when the band had not sent its data for two days or more, those days stayed
+  empty for good. They are now filled in when the band syncs, up to 8 days later.
+- Nights with signs of an illness no longer teach the stress score how stress feels.
 - Time filters use `<` for the end. Google does not list `<=` as supported, which could
   make older days of heart rate and steps come back empty. Pages are larger and requests
   stay within the limit for unverified apps.

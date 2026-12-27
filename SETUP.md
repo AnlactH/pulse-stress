@@ -219,6 +219,9 @@ Sources: [Mandsager 2018](https://jamanetwork.com/journals/jamanetworkopen/fulla
   heart rate above 50 % of heart-rate reserve. An episode is at least 45 minutes at a high
   level.
 
+The web tracker and its widget have moved on from this first version. What they do differently is
+in the [changelog](CHANGELOG.md) and explained in the tracker under "How it works".
+
 Both parts need 5 earlier days. Google computes HRV for the Fitbit Air
 [during sleep only](https://developers.google.com/health/data-types/vitals), so daytime
 stress has to rely on heart rate. The weights and thresholds are design choices, not

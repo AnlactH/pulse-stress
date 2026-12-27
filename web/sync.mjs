@@ -1,12 +1,15 @@
 // Loads Fitbit data from the Google Health API. Shared by the web page and the
 // Scriptable widget, so it only uses what `api` provides.
 
-import { addDays, dayKey, dayStart, mean, minuteMeans, restWindows, smoothed } from './engine.mjs';
+import { HOUR, addDays, dayKey, dayStart, mainSleep, mean, minuteMeans, restWindows, sitting, smoothed } from './engine.mjs';
 
 const API = 'https://health.googleapis.com/v4/users/me/dataTypes/';
-const HOUR = 3_600_000;
 export const NIGHT_DAYS = 35;
 export const HEART_DAYS = 20;
+const FIRST_NIGHTS = 92; // as long as there is nothing older, as the score also looks at older nights
+const KEPT_DAYS = 120;
+const WAITING = 8; // days. A band keeps its readings for about a week, so until then they can still arrive
+const RULES = 2; // goes up when quarter hours are worked out differently, so they are loaded again
 
 // MARK: Requests
 
@@ -16,7 +19,7 @@ export class HealthError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
 
-async function get(api, url) {
+async function get(api, url, send) {
   for (let attempt = 0; ; attempt++) {
     // Google allows unverified apps 2.5 requests per second.
     const slot = Math.max(nextSlot, Date.now());
@@ -24,7 +27,8 @@ async function get(api, url) {
     await api.wait(slot - Date.now());
     const value = await api.token();
     if (!value) throw new HealthError(401, 'Signed out');
-    const response = await api.fetch(url, { headers: { Authorization: `Bearer ${value}` } });
+    const headers = { Authorization: `Bearer ${value}` };
+    const response = await api.fetch(url, send ? { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(send) } : { headers });
     if (response.ok) return response.json();
     if ((response.status === 429 || response.status >= 500) && attempt < 4) {
       await api.wait(Math.min(Number(response.headers.get('Retry-After')) * 1000 || 2000 * 2 ** attempt, 30_000));
@@ -74,6 +78,34 @@ async function samples(api, payload, value, from, to) {
   const all = await points(api, payload, 'sample_time.physical_time', iso(from), iso(to), (p) => [Date.parse(p.sampleTime?.physicalTime), number(p[value])]);
   return all.filter(([t, v]) => t && v != null);
 }
+
+/** The average heart rate of each minute, worked out by Google. A small part of the data that every single reading needs. */
+async function heartByMinute(api, from, to) {
+  const out = [];
+  let page = '';
+  do {
+    const json = await get(api, `${API}heart-rate/dataPoints:rollUp`, {
+      range: { startTime: iso(from), endTime: iso(to) }, windowSize: '60s', pageSize: api.pageSize ?? 10_000, ...(page && { pageToken: page }),
+    });
+    for (const p of json.rollupDataPoints ?? []) out.push([Date.parse(p.startTime), number(p.heartRate?.beatsPerMinuteAvg)]);
+    page = json.nextPageToken ?? '';
+  } while (page);
+  return out.filter(([t, v]) => t && v).sort((a, b) => a[0] - b[0]);
+}
+let byMinute = true; // until Google refuses
+async function heartRate(api, from, to) {
+  if (!(to > from)) return [];
+  if (byMinute) {
+    try {
+      const minutes = await heartByMinute(api, from, to);
+      if (minutes.length) return minutes; // otherwise make sure that there really is nothing
+    } catch (e) {
+      if (![400, 404, 405, 501].includes(e.status)) throw e;
+      byMinute = false;
+    }
+  }
+  return minuteMeans(await samples(api, 'heartRate', 'beatsPerMinute', from, to));
+}
 async function daily(api, payload, value, from, to) {
   const all = await points(api, payload, 'date', from, to);
   return all.map((p) => [dateKey(p.date), number(p[value])]).filter(([k, v]) => k && v != null);
@@ -94,10 +126,10 @@ export function parseSleep(p) {
 
 /**
  * Updates `days` in place. Finished days are loaded once, today and yesterday
- * every time. Raw heart rate is reduced to quarter hours and not kept.
+ * every time. Heart rate is reduced to quarter hours and not kept.
  *
  * @param api {token, fetch, wait, pageSize?}
- * @param options.fitness also load what only the body age needs: cardio fitness, and
+ * @param options.fitness also load what only the fitness age needs: cardio fitness, and
  *   step totals of days that were finished before step totals were kept
  * @param options.cache minute values per day, {key: {heart, steps}}. With it only
  *   what is new since the last time is loaded.
@@ -106,7 +138,8 @@ export function parseSleep(p) {
 export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS, heartDays = HEART_DAYS, nights = true, fitness = true, cache = {} } = {}) {
   const today = dayKey(Date.now());
   const tomorrow = addDays(today, 1);
-  const first = addDays(today, -(nightDays - 1));
+  const known = nightDays < NIGHT_DAYS || Object.keys(days).some((k) => k < addDays(today, -NIGHT_DAYS));
+  const first = addDays(today, -((known ? nightDays : FIRST_NIGHTS) - 1));
   const nightFrom = dayStart(first) - 12 * HOUR;
   const problems = [];
   const day = (key) => (key >= first && key <= today ? (days[key] ??= { date: key }) : null);
@@ -146,7 +179,7 @@ export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS,
         try {
           store('vo2', await daily(api, 'dailyVo2Max', 'vo2Max', first, tomorrow));
         } catch (e) {
-          // Only the body age uses it, so a refusal must not stop everything else.
+          // Only the fitness age uses it, so a refusal must not stop everything else.
           throw e.status === 403 ? new HealthError(400, e.message) : e;
         }
       });
@@ -163,42 +196,64 @@ export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS,
     });
   }
 
-  const open = Array.from({ length: heartDays }, (_, i) => addDays(today, -i)).filter((k) => !days[k]?.final || (fitness && days[k].steps === undefined));
+  const open = Array.from({ length: heartDays }, (_, i) => addDays(today, -i)).filter((k) => days[k]?.final !== RULES || (fitness && days[k].steps === undefined));
+  /** Heart rate and steps, added to what is known already. */
+  const load = async (from, to, known = { heart: [], steps: [] }) => {
+    // The last known minute may have been incomplete, so it is loaded again.
+    const since = (list) => list.at(-1)?.[0] ?? from;
+    const join = (list, fresh) => (fresh.length ? [...list.filter(([t]) => t < fresh[0][0]), ...fresh] : list);
+    const heart = join(known.heart, await heartRate(api, since(known.heart), to));
+    const fresh = await points(api, 'steps', 'interval.start_time', iso(since(known.steps)), iso(to),
+      // A missing count means the band was worn without any steps.
+      (p) => [Date.parse(p.interval?.startTime), number(p.count) ?? 0]);
+    return { heart, steps: join(known.steps, fresh.filter(([t]) => t).sort((x, y) => x[0] - y[0])) };
+  };
+  // When the user did not move. The score works without it, so a refusal changes nothing else.
+  let still = [];
+  let sure = true;
+  if (open.length) {
+    try {
+      still = (await points(api, 'sedentaryPeriod', 'interval.start_time', iso(dayStart(open.at(-1))), iso(Date.now()),
+        (p) => [Date.parse(p.interval?.startTime), Date.parse(p.interval?.endTime)])).filter(([a, b]) => b > a);
+    } catch (e) {
+      if (e.status === 401 || !e.status) throw e;
+      sure = e.status < 500 && e.status !== 429; // otherwise try again next time
+    }
+  }
+  /** Whether there is anything from a later day. Before that, the rest of a day may still be in the band. */
+  const arrived = (key) => Object.keys(days).some((k) => k > key && days[k].worn > 0);
   let failed = false;
-  for (const [i, key] of open.entries()) {
+  for (const [i, key] of open.entries()) { // the newest first
+    if (key < addDays(today, -1) && days[key]?.worn === 0 && !arrived(key)) continue; // still nothing new
     progress(`Loading heart rate, day ${i + 1} of ${open.length}…`, (i + 1) / (open.length + 1));
     try {
-      const from = dayStart(key);
-      const to = Math.min(dayStart(addDays(key, 1)), Date.now());
-      const known = cache[key] ?? { heart: [], steps: [] };
-      // The last known minute may have been incomplete, so it is loaded again.
-      const since = (list) => list.at(-1)?.[0] ?? from;
-      const join = (list, fresh) => (fresh.length ? [...list.filter(([t]) => t < fresh[0][0]), ...fresh] : list);
-      const heart = join(known.heart, minuteMeans(await samples(api, 'heartRate', 'beatsPerMinute', since(known.heart), to)));
-      const fresh = await points(api, 'steps', 'interval.start_time', iso(since(known.steps)), iso(to),
-        // A missing count means the band was worn without any steps.
-        (p) => [Date.parse(p.interval?.startTime), number(p.count) ?? 0]);
-      const steps = join(known.steps, fresh.filter(([t]) => t).sort((x, y) => x[0] - y[0]));
-      cache[key] = { heart, steps };
+      const next = addDays(key, 1);
+      const midnight = dayStart(next);
+      const { heart, steps } = cache[key] = await load(dayStart(key), Math.min(midnight, Date.now()), cache[key]);
+      // A day lasts until falling asleep, which can be after midnight.
+      const bed = mainSleep(days[next])?.start ?? 0;
+      const late = bed > midnight ? cache[next] ?? await load(midnight, bed) : { heart: [], steps: [] };
       const d = day(key);
       d.steps = steps.reduce((a, [, n]) => a + n, 0);
       d.worn = heart.length; // minutes
       delete d.rest;
+      const sat = still.filter(([a, b]) => b > dayStart(key) && a < Math.max(bed, midnight));
+      d.sat = sitting(d, days[next], sat);
       if (!heart.length) d.restStatus = 'noHeartRate';
       else if (!steps.length) d.restStatus = 'noMovementData';
       else {
         delete d.restStatus;
-        d.rest = restWindows(d, days[addDays(key, 1)], smoothed(heart), steps, maxHR);
+        d.rest = restWindows(d, days[next], smoothed([...heart, ...late.heart]), [...steps, ...late.steps], maxHR, sat);
       }
       // The next night decides when this day ended, so it stays open until then.
-      d.final = key < addDays(today, -1);
+      d.final = key < addDays(today, -1) && sure && (arrived(key) || key < addDays(today, -WAITING)) && RULES;
     } catch (e) {
       if (e.status === 401 || e.status === 403 || !e.status) throw e;
       failed = true;
     }
   }
   if (failed) problems.push('heart rate on some days');
-  for (const key of Object.keys(days)) if (key < addDays(today, -60)) delete days[key];
+  for (const key of Object.keys(days)) if (key < addDays(today, -KEPT_DAYS)) delete days[key];
   for (const key of Object.keys(cache)) if (key < addDays(today, -1)) delete cache[key];
   return problems;
 }

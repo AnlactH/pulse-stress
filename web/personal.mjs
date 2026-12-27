@@ -1,7 +1,7 @@
 // What the tracker learns about one person: how to mix the body signals into the
-// stress score, and an estimated body age. Runs on the phone, like everything else.
+// stress score, and an estimated fitness age. Runs on the phone, like everything else.
 
-import { SIGNALS, addDays, dayKey, mainSleep, mean, measuredAt, percentile } from './engine.mjs';
+import { SIGNALS, addDays, combine, dayKey, mean, momentAt, nightValue, percentile, swingOfSum } from './engine.mjs';
 
 // MARK: Personal mix
 //
@@ -16,21 +16,30 @@ const NAMES = ['day', ...Object.keys(SIGNALS)];
 const STANDARD = [0.5, ...Object.values(SIGNALS).map((s) => s.weight / 2)];
 const BELIEF = 0.6; // how far a weight may plausibly be from the standard, as a share of it
 const MARGIN = 0.02;
+const UNIT = 25; // points of the 0-100 scale for one usual swing, near the middle
+const NIGHT_SWING = swingOfSum(STANDARD.slice(1)) / 0.5;
 
-/** One row per check-in that has both a daytime and a night measurement. */
+/** One row per check-in that has both a daytime and a night measurement. `z` is null for a missing signal. */
 function rowsOf(checkIns, results) {
   const rows = [];
   for (const c of [...checkIns].sort((a, b) => a.t - b.t)) {
-    const night = results[dayKey(c.t)]?.night;
-    const day = measuredAt(c.t, results);
-    if (day == null || night?.score == null) continue;
-    const at = (signal) => (night.components.find((x) => x.signal === signal)?.score ?? 50) - 50;
-    const row = { t: c.t, date: dayKey(c.t), level: c.level, y: (c.level - 3) * 20, x: [day - 50, ...Object.keys(SIGNALS).map(at)] };
+    const moment = momentAt(c.t, results);
+    const night = results[moment?.date]?.night;
+    if (night?.score == null || night.sick) continue; // an illness doesn't show how stress feels
+    const z = [moment.z, ...Object.keys(SIGNALS).map((signal) => night.components.find((x) => x.signal === signal)?.z ?? null)];
+    const x = z.map((v, k) => ((v ?? 0) * UNIT) / (k ? NIGHT_SWING : 1));
+    const row = { t: c.t, date: moment.date, level: c.level, y: (c.level - 3) * 20, z, x };
     // Two taps within a quarter of an hour are a correction.
     if (rows.length && c.t - rows.at(-1).t < 15 * 60_000) rows[rows.length - 1] = row;
     else rows.push(row);
   }
   return rows;
+}
+
+/** The distance that the score would have at a check-in, with weights in the order of NAMES. */
+function mixed(row, w) {
+  const known = row.z.map((z, k) => [z, w[k]]).slice(1).filter(([z]) => z != null);
+  return combine([[row.z[0], w[0]], [combine(known), 1 - w[0]]]);
 }
 
 const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0);
@@ -108,8 +117,8 @@ export function learnMix(checkIns, results) {
 
   // Each day is scored with weights learned from the other days only.
   const unseen = new Map(dates.map((date) => [date, fit(rows.filter((r) => r.date !== date))]));
-  const before = ranking(rows, rows.map((r) => dot(r.x, STANDARD)));
-  const after = ranking(rows, rows.map((r) => dot(r.x, unseen.get(r.date))));
+  const before = ranking(rows, rows.map((r) => mixed(r, STANDARD)));
+  const after = ranking(rows, rows.map((r) => mixed(r, unseen.get(r.date))));
   if (after < before + MARGIN) return { status: 'standard', have, before, after };
 
   const w = fit(rows);
@@ -125,7 +134,7 @@ export function ageOn(birthday, day) {
   return years >= 1 && years <= 110 ? years : null;
 }
 
-// MARK: Body age
+// MARK: Fitness age
 //
 // Your real age, plus or minus the years that your habits and fitness are worth. In large
 // studies the risk of dying doubles about every 8 years of age. So a habit that raises
@@ -140,7 +149,7 @@ export function ageOn(birthday, day) {
 //                   prints ranges per sex, 2.5 bpm apart, so the split below is worked out.
 //   Steps           Risk by steps per day (Paluch 2022, 15 studies). Typical value: halfway
 //                   between the two middle quarters of the people studied.
-//   Sleep           6% higher risk per hour under 7, 13% per hour over (Yin 2017).
+//   Sleep           6% higher risk per hour under 7, 13% per hour over (Yin 2017). Naps count.
 // Judgement calls: overlapping signals count half (see below), each part is limited to 6
 // years, and measured sleep has some slack because the studies asked people instead.
 // Heart rate variability is left out: there is no reliable table of what is typical by
@@ -156,6 +165,7 @@ const AVERAGE_STEPS = 6800;
 const AGE_WINDOW = 30;
 export const AGE_DAYS = 7; // first estimate
 export const AGE_SETTLED = 21;
+export const AGE_WEEKS = 12; // shown in the trend
 
 const between = (x, points) => {
   if (x <= points[0][0]) return points[0][1];
@@ -172,7 +182,7 @@ export const typicalFitness = (age, sex) => forSex(FITNESS, sex, (list) => betwe
  * @param profile {age, sex: 'female' | 'male' | ''}
  * @returns {{status: 'profile'|'young'|'learning'|'ready', days, age?, delta?, range?, early?, parts?}}
  */
-export function bodyAge(days, profile, today = dayKey(Date.now())) {
+export function fitnessAge(days, profile, today = dayKey(Date.now())) {
   const age = Number(profile.age);
   if (!(age >= 1 && age <= 110)) return { status: 'profile' };
   if (age < 18) return { status: 'young' };
@@ -184,7 +194,7 @@ export function bodyAge(days, profile, today = dayKey(Date.now())) {
   const pulse = collect((d) => d.rhr);
   const fitness = collect((d) => d.vo2);
   const steps = collect((d) => (d.date < today && d.worn >= 600 ? d.steps : null));
-  const sleep = collect((d) => { const s = mainSleep(d); return s ? s.asleep / 60 : null; });
+  const sleep = collect((d) => nightValue(d, 'sleep'));
   if (pulse.length < AGE_DAYS) return { status: 'learning', days: pulse.length };
 
   const parts = [];
@@ -214,4 +224,17 @@ export function bodyAge(days, profile, today = dayKey(Date.now())) {
   // A rough margin: the studies' own uncertainty for each part, and more in the first weeks.
   const range = Math.sqrt(1.5 ** 2 + parts.reduce((a, p) => a + (0.4 * p.years) ** 2, 0)) * (early ? 1.5 : 1);
   return { status: 'ready', days: pulse.length, age: age + delta, delta, range, early, parts };
+}
+
+/**
+ * The fitness age week by week, the oldest first: [{date, delta}]. Each one uses the 30 days before
+ * it. Weeks that lack a part that counts today are left out, as they can't be compared.
+ */
+export function fitnessTrend(days, profile, today = dayKey(Date.now())) {
+  const about = (date) => ({ date, ...fitnessAge(days, profile, date) });
+  const same = (r) => r.parts?.map((p) => p.key).join();
+  const now = about(today);
+  if (now.status !== 'ready') return [];
+  const before = Array.from({ length: AGE_WEEKS - 1 }, (_, i) => about(addDays(today, -7 * (AGE_WEEKS - 1 - i))));
+  return [...before.filter((r) => same(r) === same(now)), now].map(({ date, delta }) => ({ date, delta }));
 }

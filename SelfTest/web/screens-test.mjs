@@ -1,0 +1,286 @@
+// Draws all screens with invented data and compares what they say with the formulas.
+// Run: node SelfTest/web/screens-test.mjs
+import { readFileSync } from 'node:fs';
+import { addDays, analyze, dayStart, levelOf, measuredAt, sleepBalance, sleepNeed, sleepPerformance, wakingDay } from '../../web/engine.mjs';
+import { fitnessTrend, learnMix } from '../../web/personal.mjs';
+
+let failures = 0;
+const check = (ok, name) => { console.log(`${ok ? '✓' : '✗'} ${name}`); if (!ok) failures++; };
+const near = (a, b, d) => a != null && Math.abs(a - b) < d;
+const H = 3_600_000;
+const M = 60_000;
+
+const saved = new Map();
+globalThis.localStorage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, v), removeItem: (k) => saved.delete(k) };
+globalThis.location = { origin: 'https://example.test', pathname: '/app/', hash: '', search: '' };
+const { setSecret } = await import('../../web/health.mjs');
+
+const { demoData } = await import('../../web/demo.mjs');
+const { ageNote, columns, mood, page, pin, welcome } = await import('../../web/screens.mjs');
+const { glow } = await import('../../web/draw.mjs');
+const TODAY = wakingDay(Date.now());
+const VIEW = { tab: 'today', organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null, weight: 'hrv', how: null, study: null, row: null, sheet: false, saved: null };
+const scored = new Map(); // scoring takes longer than drawing, so do it once for each data set
+function score(data) {
+  const slept = sleepPerformance(data.days, data.age);
+  const standard = analyze(data.days, slept);
+  for (const c of data.checkIns) c.score = measuredAt(c.t, standard) ?? c.score;
+  const learned = learnMix(data.checkIns, standard);
+  scored.set(data, { standard, learned, tuned: learned.mix ? analyze(data.days, slept, learned.mix) : standard });
+}
+function screen(data, view = {}, more = {}) {
+  if (!scored.has(data)) score(data);
+  const { standard, learned, tuned } = scored.get(data);
+  return { data, standard, tuned, learned, results: data.adjust ? tuned : standard, demo: false, busy: null, note: null, ...more, ui: { ...VIEW, picked: TODAY, ...view } };
+}
+let drawnScreens = 0;
+const wrong = [];
+/** Draws a screen and looks for holes in the text and open tags. */
+function shows(data, view, more) {
+  const s = screen(data, view, more);
+  const html = page(s) + JSON.stringify(pin(s, 30)) + glow(mood(s));
+  drawnScreens++;
+  const at = html.search(/undefined|NaN|null|Infinity|\[object|°F/);
+  const hole = at < 0 ? null : html.slice(Math.max(0, at - 30), at + 20);
+  const tags = {};
+  for (const [, close, tag] of html.matchAll(/<(\/?)(section|div|button|svg|g|p|span|label|nav)\b/g)) tags[tag] = (tags[tag] ?? 0) + (close ? -1 : 1);
+  const open = Object.keys(tags).find((t) => tags[t]);
+  if (hole || open) wrong.push(`${JSON.stringify(view)}: ${hole ?? `<${open}>`}`);
+  return html;
+}
+const only = (days, n) => Object.fromEntries(Object.entries(days).sort().slice(-n));
+const made = demoData(); // takes a while, so each sample is a copy
+const sample = () => ({ ...structuredClone(made), syncedAt: Date.now(), sentAt: Date.now() });
+const cases = [sample()];
+for (const n of [0, 1, 2, 5, 6, 7, 8, 20]) cases.push({ ...sample(), days: only(sample().days, n), checkIns: n > 6 ? sample().checkIns.slice(-n) : [], age: n % 2 ? '38' : '' });
+for (const gone of ['hrv', 'rhr', 'resp', 'temp', 'sleeps', 'rest', 'vo2', 'steps']) {
+  const d = sample();
+  for (const k of Object.keys(d.days)) delete d.days[k][gone];
+  cases.push(d);
+}
+cases.push({ ...sample(), days: { [TODAY]: { date: TODAY } } }, { ...sample(), age: '16' }, { ...sample(), age: '90', sex: 'male' }, { ...sample(), adjust: false });
+for (const d of cases) {
+  for (const back of [0, 1, 5, 13, 24]) for (const organ of [null, 'heart', 'sleep', 'resp', 'hrv', 'rhr', 'temp']) shows(d, { picked: addDays(TODAY, -back), organ });
+  for (const metric of ['stress', 'hrv', 'rhr', 'sleep']) for (const range of [14, 30]) shows(d, { tab: 'trends', metric, range, pick: addDays(TODAY, -3), cell: [addDays(TODAY, -1), 9] });
+  for (const part of [null, 'sleep', 'fitness', 'pulse', 'steps']) shows(d, { tab: 'body', part });
+  for (const how of ['score', 'reading', 'day', 'night', 'sick', 'tuning', 'age']) for (const row of ['google', 'about', 'widget', 'alerts', 'data']) shows(d, { tab: 'score', how, row, weight: how === 'day' ? 'day' : 'temp' });
+}
+check(wrong.length === 0, `${drawnScreens} screens drawn without holes${wrong.length ? `: ${wrong.slice(0, 5).join(' // ')}` : ''}`);
+const plain = (html) => html.replace(/<svg.*?<\/svg>/gs, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+const tuesday = sample();
+check(/Stress was .+ your normal/.test(plain(shows(tuesday, { picked: addDays(TODAY, -5) }))) && plain(shows(tuesday, { picked: addDays(TODAY, -5) })).includes('°C'), 'A day says how it was, with skin temperature in Celsius');
+check(plain(shows({ ...sample(), days: only(sample().days, 4) })).includes('Learning your normal'), 'The first days say that the normal is being learned');
+const now = Date.now();
+check(plain(shows({ ...sample(), checkIns: [{ t: now, level: 4, score: null }] }, { sheet: true, saved: now })).includes('Saved as tense'), 'A check-in is confirmed');
+// What the page says has to be what the formulas do.
+check(Array.from({ length: 1001 }, (_, i) => i / 10).every((v) => levelOf(v) === levelOf(Math.round(v))), 'The level always fits the number shown');
+const sums = [true, false].map((adjust) => {
+  const text = plain(shows({ ...sample(), adjust }, { tab: 'score', how: 'night' }));
+  const read = (from, to, count) => [...text.split(from)[1].split(to)[0].matchAll(/(\d+)%/g)].slice(0, count).reduce((a, m) => a + Number(m[1]), 0);
+  return [read('What it counts', 'How it works', 6), read('Night score', 'Tuning', 5)];
+}).flat();
+check(sums.every((v) => v === 100), `The weights shown add up to 100% (${sums.join(', ')})`);
+const unfit = sample();
+for (const d of Object.values(unfit.days)) delete d.vo2;
+const ageText = (d) => plain(shows(d, { tab: 'score', how: 'age' }));
+check(ageText(sample()).includes('Pulse and steps count half') && !ageText(unfit).includes('Pulse and steps count half') && ageText(unfit).includes('Steps count half'), 'Fitness age explains how much the pulse counts, with and without cardio fitness');
+const nights = (...hours) => Object.fromEntries(hours.map((h, i) => [`2026-01-0${i + 1}`, { sleeps: h ? [{ start: 0, end: 1, asleep: h * 60, main: true }] : [] }]));
+check([13, 14, 17, 18, 40, 64, 65, '', undefined, 0].map((age) => sleepNeed(age) / 60).join() === '10,9,9,8,8,8,7.5,8,8,8', 'The sleep need is the middle of the recommended hours for each age');
+const debts = (...hours) => Object.values(sleepBalance(nights(...hours), 40)).map((b) => +(b.debt / 60).toFixed(2));
+check(String(debts(7, 8, 10)) === '1,1,0' && String(debts(4.5, 2, 9)) === '3.5,9.5,8.5' && String(debts(4, 4, 4).at(-1)) === '12' && String(debts(10, 7, 7)) === '0,0,0' && debts(...Array(9).fill(7)).at(-1) === 9 && Math.abs(sleepBalance(nights(2, 2, 8), 40)['2026-01-03'].share - 800 / 9.5) < 1e-9 && String(debts(7, 0, 7)) === '1,2' && sleepBalance(nights(7), 65)['2026-01-01'].debt === 30 && Math.abs(sleepBalance(nights(6, 8), 40)['2026-01-02'].share - 800 / 8.6) < 1e-9, 'Sleep debt grows with short nights and is paid back by long ones, and at most 1.5 h of it count for the score');
+const rested = sample();
+Object.values(rested.days).forEach((d, i) => d.sleeps.forEach((n) => { n.asleep = i % 9 < 4 ? 400 : 510; }));
+rested.age = '40';
+const owed = Object.values(sleepBalance(rested.days, 40)).at(-1).debt;
+const cards = (data, view) => Object.fromEntries(shows(data, { tab: 'trends', ...view }).split('<section').map(plain).flatMap((t) => ['Day by day', 'Sleep debt'].filter((n) => t.includes(n)).map((n) => [n, t])));
+const [byDay, debtCard] = Object.values(cards(rested, { metric: 'sleep' }));
+check(/Average sleep \d\.\d h/.test(byDay) && !byDay.includes('The band is') && !byDay.includes('Sleep debt'), 'The sleep chart gives the average in plain words');
+check(debtCard.includes(`${(owed / 60).toFixed(1)} h`) && /Slept \d\.\d h\s*Needed \d\.\d h/.test(debtCard) && ['stress', 'hrv', 'rhr'].every((metric) => Object.keys(cards(rested, { metric })).join() === 'Day by day,Sleep debt'), 'Sleep debt has its own card below the day by day chart');
+// What the card shows has to add up: debt of the day before + needed - slept = debt.
+const account = Object.keys(rested.days).slice(-14).map((pick) => cards(rested, { pick })['Sleep debt'].match(/([\d.]+) h\s*Slept ([\d.]+) h\s*Needed ([\d.]+) h/)).map((m) => ({ debt: +m[1], slept: +m[2], need: +m[3] }));
+const listed = (view) => {
+  const table = shows(rested, { nights: 'on', ...view }).match(/<table class="nights">.*?<\/table>/s)[0];
+  const minutes = (text) => (/^−/.test(text) ? -1 : 1) * ((text.match(/(\d+)h/)?.[1] ?? 0) * 60 + Number(text.match(/(\d+)m/)?.[1] ?? 0));
+  const rows = [...table.matchAll(/<th scope="row">([^<]+)<\/th><td>([^<]+)<\/td><td(?: class="\w*")?>([^<]+)<\/td>/g)].map((m) => ({ night: m[1], slept: minutes(m[2]), owed: minutes(m[3]) }));
+  return { rows: rows.slice(0, -1), total: rows.at(-1) };
+};
+const sum = (list) => list.reduce((a, v) => a + v, 0);
+const lists = Object.keys(rested.days).slice(-14).map((pick) => listed({ tab: 'trends', pick }));
+check(lists.every(({ rows, total }, i) => rows.length === Math.min(12 + i, 14) && total.night === `${rows.length} nights` && account[i].need === 8 && (total.owed / 60).toFixed(1) === account[i].debt.toFixed(1) && (rows[0].slept / 60).toFixed(1) === account[i].slept.toFixed(1)
+  && rows.every((n) => n.owed === 480 - n.slept) && sum(rows.map((n) => n.slept)) === total.slept && Math.max(sum(rows.map((n) => n.owed)), 0) === total.owed), `The nights listed add up to the sleep debt shown, to the minute (${account.map((n) => n.debt).join(' ')})`);
+check(JSON.stringify(listed({})) === JSON.stringify(lists.at(-1)) && !shows(rested).includes('class="nights"') && !shows(rested, { tab: 'trends' }).includes('class="nights"'), 'The nights open on Today as well, and are closed at first');
+const ageless = { ...rested, age: '' };
+const how = plain(shows(rested, { tab: 'score', how: 'debt' }));
+check(debtCard.includes('At 40, you need 8 h a night') && plain(shows(rested)).includes('At 40, you need 8 h a night') && cards(ageless)['Sleep debt'].includes('Adults need 8 h a night') && cards(ageless)['Sleep debt'].includes('add your birthday') && how.includes('7 to 9 h at 40') && /14 × 8h − \d+h( \d+m)? = \d+h( \d+m)?/.test(how) && cards({ ...rested, age: '70' })['Sleep debt'].includes('At 70, you need 7.5 h'), 'Sleep debt says what is needed at the age entered');
+const tired = sample();
+for (const d of Object.values(tired.days)) for (const n of d.sleeps) n.asleep = 300;
+const awake = sample();
+for (const d of Object.values(awake.days)) d.sleeps = [];
+const missed = sample();
+missed.days[TODAY].sleeps = [];
+check(cards(tired)['Sleep debt'].includes('42.0 h') && !cards(awake)['Sleep debt'] && cards(missed)['Sleep debt'].includes('No sleep reading') && plain(shows(rested)).includes('Sleep debt'), 'Sleep debt shows every hour owed, and says when there is no reading');
+const { ageOn } = await import('../../web/personal.mjs');
+check([['1986-12-27', 40], ['1986-12-28', 39], ['1986-01-01', 40], ['1988-02-29', 38], ['2026-12-28', null], ['1900-01-01', null], ['', null], [undefined, null], ['27.12.1986', null]].every(([born, age]) => ageOn(born, '2026-12-27') === age)
+  && ageOn('1988-02-29', '2027-02-28') === 38 && ageOn('1988-02-29', '2027-03-01') === 39, 'The age follows from the birthday, and changes on the day');
+const fields = (birthday, data = {}) => shows({ ...sample(), birthday, ...data }, { tab: 'score', row: 'about' });
+const asked = (html) => [...html.matchAll(/<input id="(?:body-)?(?:age|birthday)"/g)].length;
+const none = { birthday: '', age: '' };
+check(asked(fields('1986-03-04')) === 1 && asked(shows({ ...sample(), ...none }, { tab: 'body' })) === 1 && fields('1986-03-04').includes('value="1986-03-04"') && !fields('').includes('undefined'), 'Only the birthday is asked for, not the age as well');
+check(plain(fields(sample().birthday)).includes('You are 38.') && plain(fields('', { age: '24' })).includes('Your age is saved as 24.') && plain(fields('', none)).includes('Your age follows from it.') && ageNote('2999-01-01', '').includes('check the year'), 'Below it is the age that follows, or the one that was saved before');
+const inSample = shows(sample(), { tab: 'score', row: 'about' }, { demo: true });
+const ownPage = shows(sample(), { tab: 'score' });
+check(inSample.includes('id="birthday"') && !/data-row="(google|widget|alerts|data)"|data-do="wipe"/.test(inSample) && ['google', 'about', 'widget', 'data'].every((id) => ownPage.includes(`data-row="${id}"`))
+  && [ownPage, inSample].every((html) => html.indexOf('data-row="about"') < html.indexOf('data-how=')), 'Settings are above the explanations, and the sample has only those that leave the real data alone');
+const calm = glow(20);
+check(String(glow(35)) === String(calm) && calm[0].includes('#93ad62 100%') && glow(85)[0].includes('#b9655c 100%') && glow(100)[0] === glow(85)[0] && String(glow(null)) === String(glow(50)) && glow(50)[0].includes(' 0%'), 'The background goes from green over neutral to a soft red');
+const felt = (view) => mood(screen(rested, view));
+const day = analyze(rested.days, sleepPerformance(rested.days, 40))[TODAY];
+const of = (signal) => day.night.components.find((c) => c.signal === signal).score;
+check(['hrv', 'rhr', 'sleep'].every((metric) => felt({ tab: 'trends', metric }) === of(metric)) && ['sleep', 'resp', 'hrv', 'temp'].every((organ) => felt({ organ }) === of(organ))
+  && felt({ organ: 'heart' }) === Math.max(of('hrv'), of('rhr')) && felt({ tab: 'trends', metric: 'hrv', pick: addDays(TODAY, -1) }) !== of('hrv') && felt({ tab: 'body' }) < 50 && mood(screen({ ...sample(), days: {} }, { organ: 'hrv' })) == null, 'The background follows the reading that is open');
+const topics = [...ownPage.matchAll(/data-study="(\w+)"/g)].map(([, study]) => shows(sample(), { tab: 'score', study }));
+const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">[A-Z][\w ]+ 20\d\d, /g)].map((m) => m[1]));
+check(papers.every((p) => p.length) && papers.length === 10 && new Set(papers.flat()).size === 19 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 19 studies behind the formulas');
+check(plain(ownPage).indexOf('A guide, not a rule') > plain(ownPage).indexOf('Living with scores'), 'The note that the score is only a guide comes last');
+const whose = (nights) => {
+  const d = sample();
+  const all = Object.keys(d.days).sort();
+  // The sample is shorter than 30 nights, so its days are used again for earlier ones.
+  for (const k of all) { const date = addDays(k, -all.length); d.days[date] = { ...structuredClone(d.days[k]), date }; }
+  d.days = Object.fromEntries(Object.keys(d.days).sort().slice(-nights - 1).map((k) => [k, d.days[k]]));
+  return plain(shows(d, { tab: 'score', how: 'yours' }));
+};
+check(/14 of 30 nights/.test(whose(14)) && /80% your nights \+ 20% typical people/.test(whose(14)) && /Only yours/.test(whose(30)) && /100% your nights/.test(whose(30)) && !/typical people/.test(whose(30)), 'It says how much of the usual swing is your own');
+const pages = [{}, { tab: 'body' }, { tab: 'trends' }, { tab: 'score' }].map((view) => plain(shows(sample(), view))).join(' ');
+check(!/to see why|give or take|What shapes it|large studies/i.test(pages), 'The pages leave out the hints that were removed');
+const spots = Array.from({ length: 72 }, (_, i) => pin(screen(sample()), i));
+check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > spots[i - 1].line && p.label >= spots[i - 1].label))), 'The marker on the day chart moves evenly and its label stays inside');
+
+// The vibration, with the rules of WebKit's switch: following starts 200 ms after the finger
+// lands, and it ticks each time the finger is on another side of the switch's middle.
+{
+  const [realClock, realTimer] = [performance.now, globalThis.setTimeout];
+  let clock = 1000;
+  const later = [];
+  const box = { style: {}, checked: false, setAttribute() {}, offsetWidth: 333 };
+  globalThis.HTMLInputElement = class {};
+  HTMLInputElement.prototype.switch = true;
+  globalThis.document = { createElement: () => box };
+  performance.now = () => clock;
+  globalThis.setTimeout = (run) => later.push(run);
+  const { haptics } = await import('../../web/haptic.mjs');
+  const right = () => 100 - (parseFloat(/X\((.*)px/.exec(box.style.transform)?.[1]) || 0) > 333 / 2;
+  const slide = (checked, ms) => {
+    box.checked = checked;
+    const feel = haptics({ append() {} });
+    feel.down();
+    const landed = clock;
+    let [side, steps, ticks] = [null, 0, 0];
+    while (clock < landed + ms) {
+      clock += 40;
+      if (feel.ready()) steps++;
+      feel.step();
+      if (clock >= landed + 200) { if (side != null && right() !== side) ticks++; side = right(); }
+    }
+    return steps > 5 && ticks === steps;
+  };
+  check(slide(false, 900) && slide(true, 940), 'Each step of a slide gives one vibration on an iPhone');
+  const feel = haptics({ append() {} });
+  feel.down();
+  feel.leave();
+  const gone = box.style.display === 'none';
+  later.splice(0).forEach((run) => run());
+  check(gone && box.style.display === '' && box.style.transform === '', 'Scrolling the page over the chart gives none');
+  performance.now = realClock;
+  globalThis.setTimeout = realTimer;
+  delete globalThis.document;
+  delete globalThis.HTMLInputElement;
+}
+const css = readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8');
+const invisible = /className = '(.+?)'/.exec(readFileSync(new URL('../../web/haptic.mjs', import.meta.url), 'utf8'))[1];
+const drawn = readFileSync(new URL('../../web/screens.mjs', import.meta.url), 'utf8');
+check(css.includes(`\n.${invisible} { position: absolute;`) && !new RegExp(`class="[^"]*\\b${invisible}\\b`).test(drawn), 'The invisible vibration switch shares its style with nothing on the screens');
+const rules = [...css.matchAll(/^(\.[a-z][\w-]*) \{/gm)].map((m) => m[1]);
+check(new Set(rules).size === rules.length, 'No style is given twice under the same name');
+check(css.includes('html { scrollbar-width: none; }'), 'No line shows at the side while the page scrolls');
+check(css.includes('#app :focus { outline: none; }') && css.includes('-webkit-tap-highlight-color: transparent'), 'A tapped chart gets no colored frame from the browser');
+const worse = [['hrv', 0.8], ['rhr', 1.1], ['resp', 1.1], ['temp', 1.05]].every(([signal, factor]) => {
+  const [a, b] = [sample(), sample()];
+  b.days[TODAY][signal] *= factor;
+  return analyze(b.days)[TODAY].score > analyze(a.days)[TODAY].score;
+});
+const slept = sample();
+slept.days[TODAY].sleeps[0].asleep -= 90;
+check(worse && analyze(slept.days)[TODAY].score > analyze(sample().days)[TODAY].score, 'Lower HRV, less sleep, and a higher pulse, breathing rate or temperature each raise the score');
+const tag = '<img src=x>';
+check(![shows({ ...sample(), clientId: tag, age: tag }, { tab: 'score', row: 'google' }, { note: tag, busy: tag }), welcome(screen({ ...sample(), clientId: tag }, {}, { note: tag }))].join().includes(tag), 'Text from outside is never read as HTML');
+{
+  const { pack, unpack } = await import('../../web/move.mjs');
+  const mine = { ...sample(), clientId: '12-ab.apps.googleusercontent.com', birthday: '1986-03-04', age: '40', sex: 'female', adjust: false, checkIns: [{ t: now - 5e7, level: 2, score: 41.5 }, { t: now, level: 5, score: null }] };
+  const text = pack(mine, 'GOCSPX-made_up-1');
+  const back = unpack(`  ${text}\n`, TODAY);
+  const { clientId, birthday, age, sex, adjust } = mine;
+  check(JSON.stringify(back) === JSON.stringify({ secret: 'GOCSPX-made_up-1', about: { clientId, birthday, age, sex, adjust }, checkIns: mine.checkIns }), 'Check-ins and settings arrive unchanged in a new copy of the app');
+  const inside = atob(text.split(':')[1]);
+  check(!/"(days|refresh|token|hrv|rhr|sleeps)"/.test(inside) && inside.length < 1000, 'The copied text holds no readings and no Google sign-in');
+  const odd = (value) => unpack(`stress-data:${btoa(JSON.stringify(value))}`, TODAY);
+  const bad = odd({ clientId: '<img src=x>', secret: 'a b', birthday: '2999-01-01', age: '<b>', sex: 'x', checkIns: [[now, 9, 1], ['x', 1, 1], [now, 3, '<i>'], null, [now, 1, 500]] });
+  check(JSON.stringify(bad) === JSON.stringify({ secret: '', about: { clientId: '', birthday: '', age: '', sex: '', adjust: true }, checkIns: [{ t: now, level: 3, score: null }, { t: now, level: 1, score: null }] })
+    && ['', 'hello', 'stress-data:%%', 'stress-data:bnVsbA==', btoa('{"checkIns":[]}')].every((x) => unpack(x, TODAY) === null) && odd({}) === null, 'Text from elsewhere cannot bring in anything odd');
+  check(shows(sample(), { tab: 'score', row: 'data' }).includes('data-do="copyData"') && !shows({ ...sample(), show: TODAY }, { tab: 'score', row: 'data' }, { demo: true }).includes('copyData'), 'The data can be copied in the settings, but not from the sample');
+  check(welcome(screen({ ...sample(), clientId: '' }, {})).includes('id="moved"') && !welcome(screen({ ...sample(), clientId }, {})).includes('id="moved"'), 'A new copy of the app offers to take the data over');
+}
+const icon = readFileSync(new URL('../../web/icon.png', import.meta.url));
+check(icon.readUInt32BE(16) === 512 && icon.readUInt32BE(20) === 512 && icon[25] === 2, 'The icon is 512 px wide and has no see-through parts, which iPhones would fill with black');
+setSecret('id', 'hidden-value');
+check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row }).includes('hidden-value')), 'The client secret never appears on the page');
+
+// A day that went on after midnight, with check-ins from both sides of it.
+{
+  const late = sample();
+  const key = addDays(TODAY, -5);
+  const midnight = dayStart(addDays(key, 1));
+  late.checkIns = [{ t: midnight - 5 * H, level: 2, score: null }, { t: midnight + 0.4 * H, level: 5, score: null }];
+  const html = shows(late, { picked: key });
+  const { results } = screen(late);
+  check(late.days[key].rest.at(-1).slot >= 96 && columns(results[key]).length === 76 && columns(results[addDays(key, -1)]).length === 72 && html.includes('aria-valuemax="75"'), 'The day chart goes on after midnight when the day did');
+  check(late.checkIns.every((c) => c.score != null) && html.match(/r="3.4"/g).length === 2 && !shows(late, { picked: addDays(key, 1) }).includes('r="3.4"'), 'Check-ins after midnight are measured and shown on the day before');
+  const pins = Array.from({ length: 76 }, (_, i) => pin(screen(late, { picked: key }), i));
+  check(pins.every((p, i) => p.line < 100 && p.label >= 0 && p.label <= 60.2 && (!i || +p.line > +pins[i - 1].line)) && pins[73].text.startsWith('12:15'), 'The marker reaches the time after midnight');
+  check(shows(late, { tab: 'trends' }).match(/data-cell=/g).length === 7 * 18, 'The week by hour stays the same size');
+}
+{
+  const s = sample();
+  const text = plain(shows(s, { tab: 'score', how: 'score' }));
+  const [, a, day, b, night, swing, z] = text.match(/distance = \((\d+)% × day (−?[\d.]+) \+ (\d+)% × night (−?[\d.]+)\) ÷ ([\d.]+) = (−?[\d.]+)/).map((v) => Number(v.replace('−', '-')));
+  check(a + b === 100 && near((a * day + b * night) / 100 / swing, z, 0.03), `The stress score is worked out as explained (${a}% × ${day} + ${b}% × ${night}) ÷ ${swing} = ${z}`);
+  const alerts = Object.keys(s.days).filter((k) => plain(shows(s, { picked: k })).includes('Unusually high:'));
+  check(alerts.length >= 3 && alerts.length <= 5 && alerts.every((k) => screen(s).results[k].score >= 85), `In the sample, only stressful days are unusually high for 45 minutes (${alerts.length})`);
+  check(screen(s).learned.status === 'personal', 'In the sample, the score is tuned');
+}
+// Signs of an illness, sitting time and the trend of the fitness age.
+{
+  const s = sample();
+  const ill = addDays(TODAY, -13);
+  const text = plain(shows(s, { picked: ill }));
+  check(Object.entries(screen(s).results).filter(([, r]) => r.night.sick).map(([k]) => k).join() === ill, 'In the sample, one night looks like an illness');
+  check(text.includes('You may have been getting sick') && !/Stress was/.test(text) && text.includes('Alcohol or a hot room') && text.includes('fit an illness better'), 'That day says so instead of naming stress');
+  check(plain(shows(s, { tab: 'trends' })).includes('On 1 of them you may have been getting sick') && !plain(shows(s, { picked: addDays(TODAY, -12) })).includes('getting sick'), 'The trends mention it, other days do not');
+  const sat = text.match(/Sitting Usually ([\d.]+) h a day ([\d.]+) h/) ?? plain(shows(s, { picked: addDays(TODAY, -3) })).match(/Sitting Usually ([\d.]+) h a day ([\d.]+) h/);
+  check(sat && sat.slice(1).every((v) => v > 9 && v < 15) && plain(shows(s)).includes('Sitting So far, usually'), `Sitting time is shown with the usual (${sat?.[2]} h, usually ${sat?.[1]} h)`);
+  const old = sample();
+  for (const d of Object.values(old.days)) delete d.sat;
+  check(!plain(shows(old)).includes('Sitting'), 'Without sitting times from Google, nothing is shown');
+
+  const weeks = fitnessTrend(s.days, s);
+  const page1 = shows(s, { tab: 'body' });
+  check(weeks.length >= 2 && page1.match(/data-week=/g).length === weeks.length && page1.includes(`>${(38 + weeks.at(-1).delta).toFixed(1)} years<`), `The trend shows ${weeks.length} weeks, the newest one first chosen`);
+  const other = shows(s, { tab: 'body', week: weeks[0].date });
+  check(other.includes(`>${(38 + weeks[0].delta).toFixed(1)} years<`) && !/body age/i.test(plain(page1 + shows(s, { tab: 'score', how: 'age', study: 'years', row: 'about' }))), 'Another week can be chosen, and nothing is called body age any more');
+  const first = { ...sample(), days: only(sample().days, 7) };
+  check(shows(first, { tab: 'body' }).includes('From next week on'), 'In the first week, the trend says when it starts');
+  check(shows(s, { tab: 'score', row: 'alerts' }) && page({ ...screen(s, { tab: 'score', row: 'alerts' }), demo: false }).includes('scriptable:///run/Stress%20Widget?alerts=1'), 'Settings lead to the alerts of the widget');
+}
+
+console.log(failures ? `\n${failures} FAILED` : '\nALL TESTS PASSED');
+process.exit(failures ? 1 : 0);

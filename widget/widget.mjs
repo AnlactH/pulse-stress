@@ -22,7 +22,7 @@ const secret = {
 
 function load() {
   // `connected` repeats what the Keychain knows, as that can be closed while the phone is locked.
-  const blank = { days: {}, cache: {}, age: '', syncedAt: 0, nightsAt: 0, connected: false, mix: null };
+  const blank = { days: {}, cache: {}, age: '', syncedAt: 0, nightsAt: 0, connected: false, mix: null, alerts: { on: false, times: [] }, told: null };
   try { return { ...blank, ...JSON.parse(files.readString(path)) }; } catch { return blank; }
 }
 let data = load();
@@ -65,8 +65,9 @@ const api = {
     if (answer.error === 'invalid_grant') { signOut(); return null; }
     throw Object.assign(new Error(answer.error_description ?? answer.error ?? 'Google did not answer'), { refused: !!answer.error });
   },
-  async fetch(url, { headers }) {
+  async fetch(url, { method, headers, body }) {
     const request = new Request(url);
+    if (body) { request.method = method; request.body = body; }
     request.headers = headers;
     request.timeoutInterval = 20;
     const text = await request.loadString();
@@ -81,6 +82,10 @@ const api = {
   },
 };
 
+/** Whether the last weeks were worked out by an earlier version of this script. */
+const outdated = () => Object.values(data.days).some((d) => d.final === true);
+
+const RECENT = 8; // days to look at. Finished ones are not loaded again
 /** @param everything reload all days, otherwise only what is new */
 async function update(everything) {
   const today = dayKey(Date.now());
@@ -89,7 +94,7 @@ async function update(everything) {
     || (data.days[today]?.hrv == null && Date.now() - data.nightsAt > 45 * MINUTE);
   if (everything) data.cache = {};
   await sync(data.days, 208 - 0.7 * (Number(data.age) || 30), (text) => console.log(text), api, {
-    nights, fitness: false, nightDays: everything ? NIGHT_DAYS : 3, heartDays: everything ? HEART_DAYS : 3, cache: data.cache,
+    nights, fitness: false, nightDays: everything ? NIGHT_DAYS : RECENT, heartDays: everything ? HEART_DAYS : RECENT, cache: data.cache,
   });
   if (nights) data.nightsAt = Date.now();
   data.syncedAt = Date.now();
@@ -217,8 +222,8 @@ function column(parent, width, height, spacing = 0) {
 
 /** What to show today. */
 function summary() {
-  const today = dayKey(Date.now());
-  const result = analyze(data.days, sleepPerformance(data.days, data.age), data.mix)[today];
+  const today = wakingDay(Date.now());
+  const result = analyze(data.days, sleepPerformance(data.days, data.age), data.mix, today)[today];
   const until = data.cache[today]?.heart.at(-1)?.[0];
   const base = { today, result, until };
   if (!data.connected) return { ...base, title: 'Tap to sign in', hint: 'Google sign-in needed' };
@@ -227,7 +232,7 @@ function summary() {
     return { ...base, title: 'No score yet', hint: days == null ? 'Waiting for data from your Fitbit' : `Learning your normal: ${days} of 5 days` };
   }
   const level = levelOf(result.score);
-  return { ...base, level, score: Math.round(result.score), title: VERDICT[level] };
+  return { ...base, level, score: Math.round(result.score), title: result.night.sick ? 'Maybe getting sick' : VERDICT[level] };
 }
 
 function picture(width, height, paint) {
@@ -349,7 +354,7 @@ function drawLarge(w, s, size) {
   const words = top.addStack();
   words.layoutVertically();
   words.spacing = 1;
-  text(words, s.score == null ? s.title : `Stress is ${s.title.toLowerCase()}`, 14);
+  text(words, s.score == null || s.result.night.sick ? s.title : `Stress is ${s.title.toLowerCase()}`, 14);
   if (s.hint) text(words, s.hint, 12, SOFT, 2);
   if (s.until) text(words, `As of ${time(s.until)}`, 12, SOFT);
   if (known) text(words, compared ? 'Last night, with your usual' : 'Last night', 12, SOFT);
@@ -399,13 +404,14 @@ function drawAccessory(w, family, s) {
   } else text(w, `Stress ${s.score ?? '–'}`, 14);
 }
 
-function build(family) {
-  const s = summary();
+function build(family, s) {
   const size = sizes();
   const w = new ListWidget();
   w.url = `${RUN}?show=1`;
   // A request, not a promise: iOS decides when widgets refresh.
-  w.refreshAfterDate = new Date(Date.now() + 30 * MINUTE);
+  // Between 1:00 and 6:00 there is nothing new, so it rests.
+  const hour = new Date().getHours();
+  w.refreshAfterDate = hour >= 1 && hour < 6 ? atTime(dayKey(Date.now()), '06:00') : new Date(Date.now() + 30 * MINUTE);
   if (family.startsWith('accessory')) { drawAccessory(w, family, s); return w; }
   const glow = new LinearGradient();
   glow.colors = [new Color(GLOW[s.level ?? 'usual']), new Color('#1a120c')];
@@ -416,6 +422,113 @@ function build(family) {
   w.setPadding(size.edge, size.edge, size.edge, size.edge);
   ({ small: drawSmall, medium: drawMedium }[family] ?? drawLarge)(w, s, size);
   return w;
+}
+
+// MARK: Alerts and reminders
+//
+// iOS keeps the reminders and shows them on time, so nothing has to run for that. Whenever the
+// widget updates, which it does anyway, it puts the newest score into the next reminders and
+// looks for something that is worth an alert.
+
+const BEST_TIMES = ['13:00', '20:00'];
+const AHEAD = 3; // days. So the reminders end by themselves when the widget is gone
+const [EARLIEST, LATEST] = [8, 22]; // hours in which alerts may come
+const MOST_ALERTS = 2; // for high stress, per day
+const ALERT_GAP = 3 * 60 * MINUTE; // between two alerts, and how old news may be
+
+/** '13:00' on a day, as a Date. */
+function atTime(day, clock) {
+  const date = new Date(dayStart(day));
+  date.setHours(...clock.split(':').map(Number), 0, 0);
+  return date;
+}
+
+async function post(id, title, body, date) {
+  const n = new Notification();
+  n.identifier = key(id);
+  n.threadIdentifier = 'stress-widget';
+  n.title = title;
+  n.body = body;
+  n.sound = 'default';
+  n.openURL = `${RUN}?show=1`;
+  if (date) n.setTriggerDate(date);
+  await n.schedule();
+}
+
+/** Plans the reminders of the next days again. Today's carry the score that is known now. */
+async function remind(s) {
+  const wanted = {};
+  for (let i = 0; i < AHEAD; i++) {
+    const day = addDays(dayKey(Date.now()), i);
+    for (const clock of data.alerts.times) if (atTime(day, clock) > Date.now()) wanted[`reminder.${day}.${clock}`] = [day, atTime(day, clock)];
+  }
+  const ours = (await Notification.allPending()).map((n) => n.identifier).filter((id) => id.startsWith(key('reminder.')));
+  const old = ours.filter((id) => !Object.keys(wanted).some((w) => key(w) === id));
+  if (old.length) await Notification.removePending(old);
+  for (const [id, [day, date]] of Object.entries(wanted)) {
+    if (day === s.today && s.score != null) await post(id, `Stress ${s.score}: ${s.title.toLowerCase()}`, `${s.until ? `As of ${time(s.until)}, with 50 as your normal. ` : ''}How do you feel? Open Stress and tap + to check in.`, date);
+    else await post(id, 'Time to check your stress', 'Tap to see your score. Then open Stress and tap + to say how you feel.', date);
+  }
+}
+
+/** An alert for high stress that lasts, or signs of an illness. Each one comes once. */
+async function alertFor(s, quietly) {
+  const now = Date.now();
+  const told = data.told?.day === s.today ? data.told : { day: s.today, sick: false, until: 0, at: 0, count: 0 };
+  const awake = new Date(now).getHours() >= EARLIEST && new Date(now).getHours() < LATEST;
+  if (s.result?.night.sick && !told.sick && (awake || quietly)) {
+    if (!quietly) await post('sick', 'You may be getting sick', 'Skin temperature, breathing and pulse were all up last night. Alcohol or a hot room can do this too.');
+    told.sick = true;
+  }
+  const last = s.result?.daytime.episodes.at(-1);
+  // The same stretch can grow with later data. That is no news.
+  if (last && last.start >= told.until) {
+    const due = awake && last.end > now - ALERT_GAP && told.at < now - ALERT_GAP && told.count < MOST_ALERTS;
+    if (due && !quietly) {
+      await post('high', 'Your stress is unusually high', `${time(last.start)} to ${time(last.end)}, around ${Math.round(last.bpm)} bpm while sitting. A short break can help.`);
+      Object.assign(told, { at: now, count: told.count + 1 });
+    }
+    if (due || quietly) told.until = last.end;
+  }
+  data.told = told;
+}
+
+/** @param quietly the user is looking at the score right now, so an alert would say nothing new */
+async function notify(s, quietly) {
+  try {
+    if (data.alerts.on) await alertFor(s, quietly);
+    await remind(s);
+    save();
+  } catch (e) { console.log(String(e)); } // never keeps the widget from drawing
+}
+
+async function chooseAlerts() {
+  const { on, times } = data.alerts;
+  const spoken = (list) => list.map((clock) => time(atTime(dayKey(Date.now()), clock)));
+  const both = (alerts, list) => [alerts && 'alerts', ...spoken(list)].filter(Boolean).join(', ');
+  const choice = await say('Alerts and reminders', `Alerts come when your stress stays unusually high, or when you may be getting sick. Reminders show your score at set times.\n\nNow: ${both(on, times) || 'all off'}`,
+    `Recommended: ${both(true, BEST_TIMES)}`, 'Only alerts', 'Choose my own times', 'Turn everything off', 'Back');
+  if (choice === 4) return;
+  let chosen = [{ on: true, times: BEST_TIMES }, { on: true, times: [] }, null, { on: false, times: [] }][choice];
+  if (!chosen) {
+    const count = await say('How many reminders a day?', 'Next, pick a time for each of them.', '1', '2', '3', '4') + 1;
+    const own = [];
+    for (let i = 0; i < count; i++) {
+      const picker = new DatePicker();
+      picker.minuteInterval = 5;
+      picker.initialDate = atTime(dayKey(Date.now()), times[i] ?? ['13:00', '20:00', '10:00', '17:00'][i]);
+      const picked = await picker.pickTime();
+      own.push(`${String(picked.getHours()).padStart(2, '0')}:${String(picked.getMinutes()).padStart(2, '0')}`);
+    }
+    chosen = { times: [...new Set(own)].sort(), on: await say('Alerts as well?', 'When your stress stays unusually high, or when you may be getting sick.', 'Yes', 'No') === 0 };
+  }
+  data.alerts = chosen;
+  save();
+  await notify(summary(), true);
+  if (!chosen.on && !chosen.times.length) { await say('All off', 'There are no more alerts and reminders.'); return; }
+  // Also makes iOS ask for permission, which only works while the app is open.
+  await post('test', 'This is how it looks', `On: ${both(chosen.on, chosen.times)}`);
+  await say('Saved', `On: ${both(chosen.on, chosen.times)}\n\nIf your iPhone asks, allow notifications for Scriptable. A first one was sent just now as a test.`);
 }
 
 // MARK: Run
@@ -430,28 +543,36 @@ if (config.runsInApp) {
     const taken = takeMix(asked.mix);
     await say(taken ? 'Your widget is up to date' : 'That did not work', taken ? 'It now mixes the body signals the same way as your tracker.' : 'Please open the tracker and send it again.');
     show = taken && data.connected;
-  } else if (asked.error) await say('Not connected', 'Google sign-in was cancelled.');
+  } else if (asked.alerts && secret.get('refresh')) await chooseAlerts();
+  else if (asked.error) await say('Not connected', 'Google sign-in was cancelled.');
   else if (!secret.get('refresh')) { await setUp(); show = false; }
   else if (!show) {
-    const choice = await say('Stress widget', 'Add it to your Home Screen as a Scriptable widget and choose this script.', 'Show my stress', 'Reload the last weeks', 'Sign in again', 'Remove everything from this phone');
-    show = choice < 2;
-    everything = choice === 1;
-    if (choice === 2) await setUp();
-    if (choice === 3) {
+    const choice = await say('Stress widget', 'Add it to your Home Screen as a Scriptable widget and choose this script.', 'Show my stress', 'Alerts and reminders', 'Reload the last weeks', 'Sign in again', 'Remove everything from this phone');
+    show = choice === 0 || choice === 2;
+    everything = choice === 2;
+    if (choice === 1) await chooseAlerts();
+    if (choice === 3) await setUp();
+    if (choice === 4) {
+      data.alerts = { on: false, times: [] };
+      await notify(summary(), true);
       ['client', 'secret', 'refresh', 'access', 'state'].forEach(secret.remove);
       if (files.fileExists(path)) files.remove(path);
       await say('Removed', 'You can now delete the widget and this script.');
     }
   }
   if (show) {
-    try { await update(everything || !data.syncedAt); } catch (e) {
+    try { await update(everything || !data.syncedAt || outdated()); } catch (e) {
       await say('Could not update', e.status === 403 ? `Google refused access. Is the Google Health API switched on in your project? (${e.message})` : e.status === 401 ? 'Your Google sign-in ended. Run this script and sign in again.' : e.refused || e.status ? `Google answered: ${e.message}` : 'No connection to Google. This is the last saved state.');
     }
-    await build('large').presentLarge();
+    const s = summary();
+    await notify(s, true);
+    await build('large', s).presentLarge();
   }
 } else {
   // On any problem the widget keeps showing the last saved state and its time.
   try { if (data.connected && data.syncedAt) await update(false); } catch (e) { console.log(String(e)); }
-  Script.setWidget(build(config.widgetFamily ?? 'small'));
+  const s = summary();
+  await notify(s, false);
+  Script.setWidget(build(config.widgetFamily ?? 'small', s));
 }
 Script.complete();

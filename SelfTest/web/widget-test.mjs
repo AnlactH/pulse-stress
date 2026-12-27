@@ -3,18 +3,22 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { widgetSource } from '../../widget/build.mjs';
 import { fakeHealth } from './fake-health.mjs';
-import { analyze, dayKey } from '../../web/engine.mjs';
+import { addDays, analyze, dayStart, wakingDay } from '../../web/engine.mjs';
 import { sync } from '../../web/sync.mjs';
 
 let failures = 0;
 const check = (ok, name) => { console.log(`${ok ? '✓' : '✗'} ${name}`); if (!ok) failures++; };
 const source = readFileSync(new URL('../../web/stress-widget.txt', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
 check(source === widgetSource(), 'web/stress-widget.txt is up to date (node widget/build.mjs)');
+check(!/demoData|Math\.random/.test(source), 'There is no sample data in the widget');
 
 const keychain = new Map();
 const disk = new Map();
 const google = { online: true, refresh: 'ok', scope: 'all', code: 'good/code+1' };
 let calls = [];
+const pending = new Map(); // notifications that iOS keeps for later
+let posted = []; // and the ones it showed
+let picks = []; // times chosen in the time picker
 let phone = [375, 667]; // the smallest one with Lock Screen widgets
 const AsyncFunction = (async () => {}).constructor;
 
@@ -60,7 +64,7 @@ async function run({ app = false, family = 'small', query = {}, name = 'Stress W
     constructor(url) { this.url = url; this.method = 'GET'; }
     async loadString() {
       const u = new URL(this.url);
-      calls.push({ host: u.host, type: u.pathname.split('/')[5], filter: u.searchParams.get('filter'), size: u.searchParams.get('pageSize'), body: this.body, auth: this.headers?.Authorization });
+      calls.push({ host: u.host, type: u.pathname.split('/')[5], filter: u.searchParams.get('filter'), size: u.searchParams.get('pageSize'), rolled: u.pathname.endsWith(':rollUp') ? JSON.parse(this.body) : null, method: this.method, body: this.body, auth: this.headers?.Authorization });
       if (!google.online) throw new Error('The Internet connection appears to be offline.');
       if (u.host === 'oauth2.googleapis.com') {
         const b = Object.fromEntries(new URLSearchParams(this.body));
@@ -70,12 +74,24 @@ async function run({ app = false, family = 'small', query = {}, name = 'Stress W
         if (b.grant_type === 'authorization_code') return JSON.stringify(b.code === google.code ? { access_token: 'A1', refresh_token: 'R1', expires_in: 3599, scope } : { error: 'invalid_grant' });
         return JSON.stringify(google.refresh === 'ok' && b.refresh_token === 'R1' ? { access_token: 'A2', expires_in: 3599, scope } : { error: 'invalid_grant' });
       }
-      const { status, body } = fakeHealth(this.url);
+      const { status, body } = fakeHealth(this.url, 200, 200, this.method === 'POST' ? this.body : null);
       this.response = { statusCode: status, headers: {} };
       return JSON.stringify(body);
     }
     async loadJSON() { return JSON.parse(await this.loadString()); }
   }
+  class Notification {
+    constructor() { this.identifier = crypto.randomUUID(); }
+    setTriggerDate(date) { if (!(date instanceof Date) || Number.isNaN(+date) || date <= Date.now()) throw new Error(`cannot plan for ${date}`); this.date = date; }
+    async schedule() {
+      if ([this.title, this.body, this.identifier].some((v) => typeof v !== 'string' || /undefined|NaN|null/.test(v))) throw new Error(`notification says ${this.title}: ${this.body}`);
+      if (this.date) pending.set(this.identifier, this); else posted.push(this);
+    }
+    static async allPending() { return [...pending.values()]; }
+    static async removePending(ids) { ids.forEach((id) => pending.delete(id)); }
+  }
+  class DatePicker { async pickTime() { const [h, m] = picks.shift(); const d = new Date(this.initialDate); d.setHours(h, m); return d; } }
+  posted = [];
   class ListWidget extends Node { constructor() { super('widget'); } }
   for (const f of ['presentLarge', 'presentMedium', 'presentSmall']) ListWidget.prototype[f] = async function () { out.shown = this; };
   class DrawContext {
@@ -94,7 +110,7 @@ async function run({ app = false, family = 'small', query = {}, name = 'Stress W
   }
   class Color { constructor(hex, alpha = 1) { if (!/^#[0-9a-f]{6}$/.test(hex) || !(alpha > 0 && alpha <= 1)) throw new Error(`bad color ${hex} ${alpha}`); this.hex = hex; this.alpha = alpha; } }
   const world = {
-    Alert, Request, ListWidget, DrawContext, Color,
+    Alert, Request, ListWidget, DrawContext, Color, Notification, DatePicker,
     LinearGradient: class {},
     Point: class { constructor(x, y) { this.x = x; this.y = y; } },
     Size: class { constructor(w, h) { if (!(w > 0 && h > 0)) throw new Error('bad size'); this.width = w; this.height = h; } },
@@ -136,7 +152,7 @@ check(!r.opened.href.includes('hush'), 'The secret is never part of an address')
 check((await run({ app: true, query: { code: google.code, state: 'widget-other' } })).alerts[0].title === 'Please sign in again' && calls.length === 0, 'Answer with a wrong state is refused');
 
 const signIn = async () => {
-  const { opened } = await run({ app: true, taps: keychain.has('stress-widget.refresh') ? [2, 0] : [], form: [ID, 'hush', '30'] });
+  const { opened } = await run({ app: true, taps: keychain.has('stress-widget.refresh') ? [3, 0] : [], form: [ID, 'hush', '30'] });
   return { app: true, query: { code: google.code, state: opened.searchParams.get('state') } };
 };
 google.scope = 'some';
@@ -152,7 +168,7 @@ check(!/hush|R1|"A1"|apps\.googleusercontent/.test([...disk.values()].join()), '
 check(!keychain.has('stress-widget.state'), 'The sign-in state is used up');
 const small = await words('small');
 check(/^\d+ \| Stress \| \d+:\d\d[^|]* \| .+ your normal$/.test(small) && calls.length <= 16, `Small widget shows the score (${small})`);
-check(calls.filter((c) => c.type === 'heart-rate').every((c) => Date.now() - Date.parse(c.filter.match(/"([^"]+)"/)[1]) < 26 * 3_600_000 && c.size === '2000'), 'The widget loads only what is new, in small pages');
+check(calls.filter((c) => c.type === 'heart-rate').every((c) => c.method === 'POST' && Date.now() - Date.parse(c.rolled.range.startTime) < 26 * 3_600_000 && c.rolled.pageSize === 2000), 'The widget loads only what is new, in small pages');
 for (const f of ['medium', 'large', 'extraLarge', 'accessoryRectangular', 'accessoryCircular', 'accessoryInline']) check((await words(f)).length > 0, `Draws ${f}: ${(await words(f)).slice(0, 90)}`);
 const large = await words('large');
 check(/Skin \| [\d.]+ \| [\d.]+ \| °C/.test(large) && !large.includes('°F') && ['Sleep', 'Breathing', 'HRV', 'Resting pulse'].every((n) => large.includes(n)), 'The large widget lists the night, always in Celsius');
@@ -164,8 +180,8 @@ check(r.widget.url === 'scriptable:///run/Stress%20Widget?show=1' && r.widget.re
 
 const score = small.match(/\d+/)[0];
 const own = {}; // the web tracker, loading the same data by itself
-await sync(own, 208 - 0.7 * 30, () => {}, { token: () => 'T', wait: async () => {}, fetch: async (url) => { const { status, body } = fakeHealth(url); return { ok: status === 200, status, json: async () => body, headers: { get: () => null } }; } });
-const theirs = Math.round(analyze(own)[dayKey(Date.now())].score);
+await sync(own, 208 - 0.7 * 30, () => {}, { token: () => 'T', wait: async () => {}, fetch: async (url, sent) => { const { status, body } = fakeHealth(url, 200, 200, sent.body); return { ok: status === 200, status, json: async () => body, headers: { get: () => null } }; } });
+const theirs = Math.round(analyze(own)[wakingDay(Date.now())].score);
 check(String(theirs) === score, `Tracker and widget give the same score (${theirs} and ${score})`);
 keychain.set('stress-widget.access', JSON.stringify({ value: 'A1', expires: Date.now() - 1 }));
 check((await words('small')).includes(score) && calls[0].body?.includes('grant_type=refresh_token') && calls.at(-1).auth === 'Bearer A2', 'An expired sign-in renews itself');
@@ -200,14 +216,79 @@ await run({ app: true, query: { mix: 'standard' } });
 check((await words('small')).includes(score) && file().mix === null, 'And returns to the standard score');
 check(!calls.some((c) => c.type === 'daily-vo2-max'), 'The widget does not ask for cardio fitness');
 
+// MARK: Alerts and reminders
+{
+  const real = Date.now;
+  const day = wakingDay(real());
+  const at = (h, m = 0, key = day) => new Date(dayStart(key)).setHours(h, m);
+  // The widget at another time. Offline, so that the prepared state stays.
+  const RealDate = Date;
+  const travel = (t) => { globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [t])); } static now() { return t; } }; };
+  const back = () => { globalThis.Date = RealDate; };
+  check(pending.size === 0 && posted.length === 0 && !file().alerts.on, 'Nothing is sent before it is chosen');
+  const store = () => [...disk.keys()][0];
+  const calm = disk.get(store());
+  google.online = false;
+
+  travel(at(9));
+  r = await run({ app: true, query: { alerts: '1' }, taps: [0, 0] });
+  check(file().alerts.on && file().alerts.times.join() === '13:00,20:00' && posted.length === 1 && r.alerts[0].message.includes('Now: all off') && r.alerts[1].title === 'Saved', `The tracker opens the choice, and a first one is sent as a test (${posted[0]?.body})`);
+  const planned = () => [...pending.values()].sort((a, b) => a.date - b.date);
+  const wanted = [0, 1, 2].flatMap((i) => [13, 20].map((h) => at(h, 0, addDays(day, i))));
+  check(planned().map((n) => +n.date).join() === wanted.join(), `Two reminders a day are planned for three days (${planned().length})`);
+  const [first, , later] = planned();
+  check(first.title === `Stress ${score}: ${small.split(' | ').at(-1).toLowerCase()}`, `Today's carry the score (${first.title}. ${first.body})`);
+  check(!/\d/.test(later.title + later.body) && first.openURL.endsWith('?show=1'), `Later ones do not claim an old score (${later.title})`);
+
+  // Later on, the next update replaces the text and drops what is over.
+  const long = (from, to) => { const d = JSON.parse(disk.get(store())); d.days[day].rest = [...d.days[day].rest.filter((w) => w.start < at(9)), ...Array.from({ length: (to - from) * 4 }, (_, i) => ({ start: at(from) + i * 900_000, slot: from * 4 + i, bpm: 118 }))]; disk.set(store(), JSON.stringify(d)); };
+  travel(at(14, 10));
+  long(12, 14);
+  await run();
+  check(posted.length === 1 && posted[0].title === 'Your stress is unusually high' && /12:00.*2:00|12:00.*14:00/.test(posted[0].body), `High stress that lasts sends an alert (${posted[0]?.body})`);
+  check(planned().length === 5 && +planned()[0].date === at(20) && planned()[0].title.startsWith(`Stress ${file().told && (await words('small')).match(/\d+/)[0]}: `), 'Only reminders that are still to come stay, with the newest score');
+  long(12, 15);
+  travel(at(15, 10));
+  await run();
+  check(posted.length === 0, 'The same stretch is not reported twice when it goes on');
+  long(20, 22);
+  travel(at(22, 10));
+  await run();
+  check(posted.length === 0, 'No alerts after 22:00');
+
+  // Illness: temperature, breathing and pulse all up.
+  disk.set(store(), calm);
+  { const d = JSON.parse(calm); d.alerts = { on: true, times: ['13:00'] }; Object.assign(d.days[day], { temp: 35.4, resp: 17, rhr: 64 }); disk.set(store(), JSON.stringify(d)); }
+  travel(at(6));
+  await run();
+  check(posted.length === 0, 'No alert before 8:00');
+  travel(at(8, 5));
+  r = await run({ family: 'large' });
+  check(posted.length === 1 && posted[0].title === 'You may be getting sick' && r.widget.words.includes('Maybe getting sick') && !r.widget.words.includes('Stress is'), 'Signs of an illness send an alert and replace “stressed” on the widget');
+  check([...pending.values()].some((n) => /^Stress \d+: maybe getting sick$/.test(n.title)), 'Reminders say so too');
+  await run();
+  check(posted.length === 0, 'Once a day is enough');
+
+  picks = [[18, 30], [10, 0]];
+  r = await run({ app: true, taps: [1, 2, 1, 1] });
+  check(file().alerts.times.join() === '10:00,18:30' && !file().alerts.on && [...pending.values()].every((n) => ['10:0', '18:30'].includes(`${n.date.getHours()}:${n.date.getMinutes()}`)), 'Own times can be chosen, without alerts');
+  await run({ app: true, query: { alerts: '1' }, taps: [3] });
+  check(pending.size === 0 && !file().alerts.on, 'Everything can be turned off');
+  travel(at(3));
+  check(+(await run()).widget.refreshAfterDate === at(6), 'The widget rests until 6:00');
+  back();
+  disk.set(store(), calm);
+  google.online = true;
+}
+
 if (process.argv[2]) await previews(process.argv[2]);
 
 google.refresh = 'revoked'; expire();
 check((await words('small')).includes('Tap to sign in'), 'Withdrawn access asks to sign in again');
 google.refresh = 'ok';
 await run(await signIn());
-r = await run({ app: true, taps: [3] });
-check(keychain.size === 0 && disk.size === 0 && r.shown === null, 'Remove deletes everything from the phone');
+r = await run({ app: true, taps: [4] });
+check(keychain.size === 0 && disk.size === 0 && pending.size === 0 && r.shown === null, 'Remove deletes everything from the phone, reminders too');
 
 /** HTML drawings at real widget sizes, to look at the layout. A red outline marks what does not fit. */
 async function previews(folder) {
