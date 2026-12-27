@@ -25,6 +25,8 @@ All notable changes to this project are documented here. The format is based on
   low to a soft red when it is high, without steps.
 - The day chart in the web tracker vibrates at each step while a finger slides along it, also on
   iPhones (iOS 18 or later), and no longer redraws itself for every movement.
+- A new icon for the web tracker, a heart of dots on white. iPhones keep the icon an app was added
+  with, and each added copy has its own storage, so the check-ins and settings can be copied over.
 - **Body age** in the web tracker: years above or below the real age, from cardio fitness, resting
   heart rate, steps and sleep. Method and sources in `web/personal.mjs`.
 - `widget/`: a Home Screen and Lock Screen stress widget for the free app Scriptable. Setup

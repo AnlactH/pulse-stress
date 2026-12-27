@@ -5,6 +5,7 @@ import { ageOn, learnMix } from './personal.mjs';
 import { demoData } from './demo.mjs';
 import { glow } from './draw.mjs';
 import { haptics } from './haptic.mjs';
+import { pack, unpack } from './move.mjs';
 import { COLUMNS, columns, daysAgo, esc, mood, page, pin, welcome } from './screens.mjs';
 
 const STORE = 'pulse-stress.data';
@@ -207,6 +208,23 @@ const actions = {
     let text = 'Client secret copied. Paste it only into Scriptable.';
     try { await navigator.clipboard.writeText(secret()); } catch { text = 'Copying was blocked. Please try again.'; }
     tell(text);
+  },
+  async copyData() {
+    let text = 'Copied. Paste it only into the new Stress app. It holds your client secret and check-ins.';
+    try { await navigator.clipboard.writeText(pack(data, secret())); } catch { text = 'Copying was blocked. Please try again.'; }
+    tell(text);
+  },
+  takeData() {
+    const given = unpack(document.getElementById('moved').value, today());
+    if (!given) { tell('That isn’t the text from your old app. Please copy it there again.'); return; }
+    const known = new Set(given.checkIns.map((c) => c.t));
+    const checkIns = [...given.checkIns, ...data.checkIns.filter((c) => !known.has(c.t))].sort((a, b) => a.t - b.t);
+    data = { ...data, ...given.about, checkIns };
+    save();
+    if (data.clientId && given.secret) setSecret(data.clientId, given.secret);
+    compute();
+    if (data.clientId) startSync();
+    else tell('Your check-ins are here. Now connect your Fitbit below.');
   },
   saveClient() {
     if (!validClient(readClient())) { tell('That doesn’t look like a Google client ID, so nothing was saved.'); return; }

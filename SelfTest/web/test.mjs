@@ -463,6 +463,24 @@ slept.days[TODAY].sleeps[0].asleep -= 90;
 check(worse && analyze(slept.days)[TODAY].score > analyze(sample().days)[TODAY].score, 'Lower HRV, less sleep, and a higher pulse, breathing rate or temperature each raise the score');
 const tag = '<img src=x>';
 check(![shows({ ...sample(), clientId: tag, age: tag }, { tab: 'score', row: 'google' }, { note: tag, busy: tag }), welcome(screen({ ...sample(), clientId: tag }, {}, { note: tag }))].join().includes(tag), 'Text from outside is never read as HTML');
+{
+  const { pack, unpack } = await import('../../web/move.mjs');
+  const mine = { ...sample(), clientId: '12-ab.apps.googleusercontent.com', birthday: '1986-03-04', age: '40', sex: 'female', adjust: false, checkIns: [{ t: now - 5e7, level: 2, score: 41.5 }, { t: now, level: 5, score: null }] };
+  const text = pack(mine, 'GOCSPX-made_up-1');
+  const back = unpack(`  ${text}\n`, TODAY);
+  const { clientId, birthday, age, sex, adjust } = mine;
+  check(JSON.stringify(back) === JSON.stringify({ secret: 'GOCSPX-made_up-1', about: { clientId, birthday, age, sex, adjust }, checkIns: mine.checkIns }), 'Check-ins and settings arrive unchanged in a new copy of the app');
+  const inside = atob(text.split(':')[1]);
+  check(!/"(days|refresh|token|hrv|rhr|sleeps)"/.test(inside) && inside.length < 1000, 'The copied text holds no readings and no Google sign-in');
+  const odd = (value) => unpack(`stress-data:${btoa(JSON.stringify(value))}`, TODAY);
+  const bad = odd({ clientId: '<img src=x>', secret: 'a b', birthday: '2999-01-01', age: '<b>', sex: 'x', checkIns: [[now, 9, 1], ['x', 1, 1], [now, 3, '<i>'], null, [now, 1, 500]] });
+  check(JSON.stringify(bad) === JSON.stringify({ secret: '', about: { clientId: '', birthday: '', age: '', sex: '', adjust: true }, checkIns: [{ t: now, level: 3, score: null }, { t: now, level: 1, score: null }] })
+    && ['', 'hello', 'stress-data:%%', 'stress-data:bnVsbA==', btoa('{"checkIns":[]}')].every((x) => unpack(x, TODAY) === null) && odd({}) === null, 'Text from elsewhere cannot bring in anything odd');
+  check(shows(sample(), { tab: 'score', row: 'data' }).includes('data-do="copyData"') && !shows({ ...sample(), show: TODAY }, { tab: 'score', row: 'data' }, { demo: true }).includes('copyData'), 'The data can be copied in the settings, but not from the sample');
+  check(welcome(screen({ ...sample(), clientId: '' }, {})).includes('id="moved"') && !welcome(screen({ ...sample(), clientId }, {})).includes('id="moved"'), 'A new copy of the app offers to take the data over');
+}
+const icon = readFileSync(new URL('../../web/icon.png', import.meta.url));
+check(icon.readUInt32BE(16) === 512 && icon.readUInt32BE(20) === 512 && icon[25] === 2, 'The icon is 512 px wide and has no see-through parts, which iPhones would fill with black');
 setSecret('id', 'hidden-value');
 check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row }).includes('hidden-value')), 'The client secret never appears on the page');
 }

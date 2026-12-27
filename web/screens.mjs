@@ -587,7 +587,8 @@ function settings(s) {
       <p class="soft">Used to tell exercise from stress, and for your sleep debt and body age. ${s.demo ? 'Here it only changes the sample.' : 'It stays on this phone.'}</p>`],
     ['widget', 'Widget', s.data.sentAt ? `Sent ${date(dayKey(s.data.sentAt), { month: 'short', day: 'numeric' })}` : '', `${s.learned.mix || s.data.sentAt ? `<p class="soft">The widget keeps the formula you last sent.</p><a class="button main" data-sent href="scriptable:///run/Stress%20Widget?mix=${encodeURIComponent(mix)}">Send my formula to the widget</a>` : ''}
       <a class="button" href="widget.html">Set up the Home Screen widget</a>${stays ? '<button data-do="copySecret">Copy client secret for the widget</button>' : ''}`],
-    ['data', 'Your data', 'On this phone', '<p class="soft">Your readings go straight from Google to this phone and stay here.</p><button data-do="wipe">Delete everything on this phone</button>'],
+    ['data', 'Your data', 'On this phone', `<p class="soft">Your readings go straight from Google to this phone and stay here.</p><button data-do="copyData">Copy my data for a new icon</button>
+      <p class="soft">Copies your check-ins, age, sex, Google client ID and secret. Paste it only into the new Stress app.</p><button data-do="wipe">Delete everything on this phone</button>`],
   ].filter(([id]) => !s.demo || id === 'about'))); // the other rows are about the real data
 }
 
@@ -662,4 +663,8 @@ export const welcome = (s) => `${heading('Stress', 'See how stressed your body i
   ${clientField(s, ' placeholder="…apps.googleusercontent.com"')}${secretField()}
   <button class="main" data-do="connect">Connect Google Health</button>
   <p class="soft">The secret keeps you signed in. Without it, Google asks again every hour. ${secretHelp}</p>
-  <p class="soft">You make the ID once, in your own Google account. Address to enter there: <br><b>${esc(redirectURI())}</b></p></section>`;
+  <p class="soft">You make the ID once, in your own Google account. Address to enter there: <br><b>${esc(redirectURI())}</b></p></section>
+  ${s.data.clientId ? '' : `<section><h2>Moving from your old icon?</h2>
+  <p class="soft">In the old app, go to Settings, then Your data, and tap “Copy my data for a new icon”.</p>
+  <label>Copied text<input id="moved" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <button data-do="takeData">Bring my data over</button></section>`}`;
