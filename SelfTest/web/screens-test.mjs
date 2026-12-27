@@ -95,9 +95,9 @@ const owed = Object.values(sleepBalance(rested.days, 40)).at(-1).debt;
 const cards = (data, view) => Object.fromEntries(shows(data, { tab: 'trends', ...view }).split('<section').map(plain).flatMap((t) => ['Day by day', 'Sleep debt'].filter((n) => t.includes(n)).map((n) => [n, t])));
 const [byDay, debtCard] = Object.values(cards(rested, { metric: 'sleep' }));
 check(/Average sleep \d\.\d h/.test(byDay) && !byDay.includes('The band is') && !byDay.includes('Sleep debt'), 'The sleep chart gives the average in plain words');
-check(debtCard.includes(`${(owed / 60).toFixed(1)} h`) && /Slept \d\.\d h\s*Needed \d\.\d h/.test(debtCard) && ['stress', 'hrv', 'rhr'].every((metric) => Object.keys(cards(rested, { metric })).join() === 'Day by day,Sleep debt'), 'Sleep debt has its own card below the day by day chart');
+check(debtCard.includes(`${(owed / 60).toFixed(1)} h`) && /Slept \d\.\d h • Needed \d\.\d h/.test(debtCard) && ['stress', 'hrv', 'rhr'].every((metric) => Object.keys(cards(rested, { metric })).join() === 'Day by day,Sleep debt'), 'Sleep debt has its own card below the day by day chart');
 // What the card shows has to add up: debt of the day before + needed - slept = debt.
-const account = Object.keys(rested.days).slice(-14).map((pick) => cards(rested, { pick })['Sleep debt'].match(/([\d.]+) h\s*Slept ([\d.]+) h\s*Needed ([\d.]+) h/)).map((m) => ({ debt: +m[1], slept: +m[2], need: +m[3] }));
+const account = Object.keys(rested.days).slice(-14).map((pick) => cards(rested, { pick })['Sleep debt'].match(/([\d.]+) h\s*Slept ([\d.]+) h • Needed ([\d.]+) h/)).map((m) => ({ debt: +m[1], slept: +m[2], need: +m[3] }));
 const listed = (view) => {
   const table = shows(rested, { nights: 'on', ...view }).match(/<table class="nights">.*?<\/table>/s)[0];
   const minutes = (text) => (/^−/.test(text) ? -1 : 1) * ((text.match(/(\d+)h/)?.[1] ?? 0) * 60 + Number(text.match(/(\d+)m/)?.[1] ?? 0));
@@ -153,6 +153,11 @@ const whose = (nights) => {
 check(/14 of 30 nights/.test(whose(14)) && /80% your nights \+ 20% typical people/.test(whose(14)) && /Only yours/.test(whose(30)) && /100% your nights/.test(whose(30)) && !/typical people/.test(whose(30)), 'It says how much of the usual swing is your own');
 const pages = [{}, { tab: 'body' }, { tab: 'trends' }, { tab: 'score' }].map((view) => plain(shows(sample(), view))).join(' ');
 check(!/to see why|give or take|What shapes it|large studies/i.test(pages), 'The pages leave out the hints that were removed');
+// The white labels: the text in the middle of the box, the box over its marker or flush with the edge.
+const boxes = (html) => [...html.matchAll(/<rect x="([\d.]+)" y="0" width="([\d.]+)" height="36"[^>]*\/><text class="tip" x="([\d.]+)" y="15" text-anchor="middle">([^<]*)<\/text><text class="tip small" x="([\d.]+)" y="29" text-anchor="middle">/g)].map((m) => ({ left: +m[1], right: +m[1] + +m[2], title: +m[3], small: +m[5] }));
+const over = (html, marker) => boxes(html).some((b) => Math.abs((b.left + b.right) / 2 - b.title) < 0.11 && b.title === b.small && (Math.abs(b.title - marker) < 0.11 || (b.left === 0 && marker < b.title) || (Math.abs(b.right - 306) < 0.11 && marker > b.title)));
+const placed = [14, 30].flatMap((range) => ['stress', 'hrv', 'rhr', 'sleep'].flatMap((metric) => [0, 1, 6, range - 1].map((ago) => over(shows(sample(), { tab: 'trends', range, metric, pick: addDays(TODAY, -ago) }), 306 - ((ago + 0.5) * 306) / range))));
+check(placed.every(Boolean) && over(shows(sample(), { tab: 'body' }), 306 - 306 / 24), 'White labels sit over their marker, end flush with the chart, and have their text in the middle');
 const spots = Array.from({ length: 72 }, (_, i) => pin(screen(sample()), i));
 check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > spots[i - 1].line && p.label >= spots[i - 1].label))), 'The marker on the day chart moves evenly and its label stays inside');
 

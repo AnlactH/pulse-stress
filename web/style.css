@@ -29,9 +29,7 @@ ol { padding-left: 20px; display: grid; gap: 10px; }
 .soft { color: var(--soft); font-size: 13px; }
 .soft-ink { color: var(--soft); }
 .foot { padding: 6px; }
-.right { text-align: right; }
 .line { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.line.end { align-items: flex-end; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 26px; padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .slim { grid-template-columns: 1fr auto; align-items: center; }
 .debt > button { margin: -14px; padding: 14px; min-height: 0; border-radius: 26px; background: none; grid-template-columns: 1fr auto 16px; justify-items: start; gap: 8px; text-align: left; }
@@ -61,6 +59,7 @@ small { font-size: 12px; }
 .steps { display: flex; gap: 5px; }
 .steps i { flex: 1; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .16); }
 .steps i.done { background: var(--pick); }
+.amount { display: grid; gap: 8px; }
 .number { display: flex; align-items: center; gap: 16px; min-height: 55px; }
 .note { border-color: var(--raised); }
 .sample { padding: 0 6px; color: var(--soft); }
@@ -143,7 +142,7 @@ svg { display: block; width: 100%; height: auto; overflow: visible; -webkit-user
 svg.person { flex: none; width: auto; }
 svg text { fill: var(--soft); font-size: 12px; font-family: inherit; }
 svg text.on { fill: var(--ink); font-weight: 500; }
-svg text.tip { fill: var(--on-paper); font-weight: 500; }
+svg text.tip { fill: var(--on-paper); font-weight: 500; font-variant-numeric: tabular-nums; }
 svg text.tip.small { fill: #5d544c; font-size: 11px; font-weight: 400; }
 /* The marker lies above the day chart, so that moving it never draws the chart again. */
 .slider { position: relative; overflow: hidden; overflow: clip visible; touch-action: pan-y; cursor: crosshair; -webkit-touch-callout: none; }

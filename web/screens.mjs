@@ -3,7 +3,7 @@
 import { FULL_DAY, HOUR, SIGNALS, addDays, agreement, dayKey, dayOf, dayStart, debtNights, debtOf, levelOf, mean, measuredAt, nightReading, nightValue, OWN, ownShare, percentile, sd, sleepBalance, sleepNeed, sleepRange, swingOfSum, wakingDay } from './engine.mjs';
 import { awaitingCode, redirectURI, secret, staysSignedIn } from './health.mjs';
 import { AGE_DAYS, AGE_SETTLED, AGE_WEEKS, NEED, ageOn, fitnessAge, fitnessTrend } from './personal.mjs';
-import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, tip } from './draw.mjs';
+import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, tip, tipWidth } from './draw.mjs';
 
 export const FIRST = 6; // the day is shown from this hour to midnight, or later on a late night
 const COLUMNS = (24 - FIRST) * 4;
@@ -145,7 +145,7 @@ function scoreCard(s) {
   }
   const [night, daytime] = [day.night.score, day.daytime.score];
   const parts = [night != null && `Night ${Math.round(night)}`, daytime != null && `Day ${Math.round(daytime)}`].filter(Boolean).join(' • ');
-  return card('activity', 'Stress score', when, `<div class="line end"><span><span class="big">${Math.round(day.score)}</span><span class="of"> /100</span></span><span class="soft right">${parts}<br>Your normal is 50</span></div>${week(s)}`);
+  return card('activity', 'Stress score', when, `<div class="amount"><span><span class="big">${Math.round(day.score)}</span><span class="of"> /100</span></span><p class="soft">${parts} • Your normal is 50</p></div>${week(s)}`);
 }
 
 const TIP = 122; // width of the label on the day chart
@@ -165,7 +165,7 @@ const dayChart = (s) => {
       <line x1="0" x2="306" y1="82.5" y2="82.5" stroke="#fff" stroke-opacity=".5" stroke-dasharray="2 4"/>
       ${checks.map((at) => `<circle cx="${f1(at)}" cy="131" r="3.4" fill="var(--pick)"/>`).join('')}${labels}</svg>
       <svg class="pin" viewBox="0 0 306 148" aria-hidden="true"><line x1="0" x2="0" y1="38" y2="125" stroke="#fff" stroke-dasharray="3 3"/></svg>
-      <svg class="pin" viewBox="0 0 306 148" aria-hidden="true">${tip(-8, TIP, 306, '', '')}</svg></div>
+      <svg class="pin" viewBox="0 0 306 148" aria-hidden="true">${tip(TIP / 2, TIP, 306, '', '')}</svg></div>
     <div class="line soft"><span id="readout" aria-live="polite">Slide across to see any time</span>${checks.length ? '<span class="key"><i class="spot"></i>Check-in</span>' : ''}</div>
     ${long.length ? `<p>${soft('Unusually high:')} ${list(long)}.</p>` : ''}`);
 };
@@ -353,11 +353,12 @@ function dayByDay(s) {
   const shown = values[keys.indexOf(at)];
   const name = METRICS.find(([k]) => k === s.ui.metric)[1];
   const title = shown == null ? 'No reading' : signal ? `${name} ${shown.toFixed(signal.digits)}${signal.unit}` : `Stress ${Math.round(shown)}`;
+  const when = dayName(at, { weekday: 'short', month: 'short', day: 'numeric' });
   const average = known.length ? `Average ${name === 'HRV' ? name : name.toLowerCase()} ${usual.toFixed(signal?.digits ?? 0)}${signal?.unit ?? ''}` : 'No readings yet';
   return card('dots', 'Day by day', '', `${pill('metric', 'What to show', METRICS.map(([k, label]) => [k, label, s.ui.metric === k]))}
     <svg viewBox="0 0 306 154" role="group" aria-label="${name} by day">${highlight(40, 114)}${signal
     ? band ? `<rect x="0" y="${y(usual + 0.56 * swing)}" width="306" height="${f1((1.12 * swing * 40) / reach)}" rx="6" fill="#fff" fill-opacity=".1"/>` : ''
-    : `<line x1="0" x2="306" y1="${y(50)}" y2="${y(50)}" stroke="var(--soft)"/>`}${marks}${tip(middle, 116, 306, title, dayName(at, { weekday: 'short', month: 'short', day: 'numeric' }))}</svg>
+    : `<line x1="0" x2="306" y1="${y(50)}" y2="${y(50)}" stroke="var(--soft)"/>`}${marks}${tip(middle, tipWidth(title, when), 306, title, when)}</svg>
     <div class="line"><span class="soft">${signal ? average : 'The line is your normal, 50'}</span><button class="small" data-do="openDay">Open day ${icon('right')}</button></div>`);
 }
 
@@ -379,7 +380,7 @@ function debtByDay(s) {
   const night = nights[at];
   const hit = (k, i) => `<rect class="hit" data-debt="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${nights[k] ? `sleep debt ${inHours(nights[k].debt)}` : 'no reading'}" x="${f1(i * width)}" y="0" width="${f1(width)}" height="95"/>`;
   return card('bed', 'Sleep debt', `<span class="when">${dayName(at, { weekday: 'short', month: 'short', day: 'numeric' })}</span>`, `
-    <div class="line end"><span><span class="big">${night ? (night.debt / 60).toFixed(1) : '–'}</span><span class="of"> h</span></span><span class="soft right">${night ? `Slept ${nightValue(s.data.days[at], 'sleep').toFixed(1)} h<br>Needed ${inHours(night.base)}` : 'No sleep reading'}</span></div>
+    <div class="amount"><span><span class="big">${night ? (night.debt / 60).toFixed(1) : '–'}</span><span class="of"> h</span></span><p class="soft">${night ? `Slept ${nightValue(s.data.days[at], 'sleep').toFixed(1)} h • Needed ${inHours(night.base)}` : 'No sleep reading'}</p></div>
     <svg viewBox="0 0 306 95" role="group" aria-label="Sleep debt by day">${highlight(0, 95)}${dots(ground, 'var(--dim)', 1.7, 0.7)}${dots(left, 'var(--raised)', 3)}${dots(chosen, 'var(--pick)', 3)}${keys.map((k, i) => label(k, 89) + hit(k, i)).join('')}</svg>
     <div class="line"><span class="soft">${needs(s)}.${hasAge(s) ? '' : ' To fit it to you, add your birthday in Settings.'}</span>${night ? `<button class="small" data-nights="on" aria-expanded="${s.ui.nights === 'on'}">Each night ${icon('down')}</button>` : ''}</div>${night && s.ui.nights === 'on' ? nightByNight(s, at) : ''}`);
 }
@@ -467,9 +468,10 @@ function ageTrend(s, real) {
   const gap = Math.round((dayStart(keys.at(-1)) - dayStart(then.date)) / (7 * 24 * HOUR));
   const change = shown && all.at(-1) - then.delta;
   const text = !gap ? 'From next week on, this shows how it changes.' : `${Math.abs(change) < 0.5 ? 'About the same as' : `${yearsText(change)} than`} ${plural(gap, 'week')} ago.`;
+  const [title, days] = [`${(real + shown.delta).toFixed(1)} years`, `30 days to ${date(shown.date, { month: 'short', day: 'numeric' })}`];
   return card('trend', 'Trend', `<span class="key"><svg width="18" height="2" viewBox="0 0 18 2" aria-hidden="true"><line x2="18" y1="1" y2="1" stroke="#fff" stroke-opacity=".7" stroke-dasharray="2 4"/></svg>Your age</span>`,
     `<svg viewBox="0 0 306 154" role="group" aria-label="Fitness age by week"><rect x="${f1(at * width)}" y="40" width="${f1(width)}" height="114" rx="8" fill="#fff" fill-opacity=".12"/>
-      <line x1="0" x2="306" y1="${y(0)}" y2="${y(0)}" stroke="#fff" stroke-opacity=".5" stroke-dasharray="2 4"/>${cells}${tip((at + 0.5) * width, 104, 306, `${(real + shown.delta).toFixed(1)} years`, `30 days to ${date(shown.date, { month: 'short', day: 'numeric' })}`)}</svg>
+      <line x1="0" x2="306" y1="${y(0)}" y2="${y(0)}" stroke="#fff" stroke-opacity=".5" stroke-dasharray="2 4"/>${cells}${tip((at + 0.5) * width, tipWidth(title, days), 306, title, days)}</svg>
     <p>${text}</p>`);
 }
 

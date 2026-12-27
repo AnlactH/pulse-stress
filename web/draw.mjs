@@ -67,11 +67,14 @@ export function matrix(scores, pitch, rows) {
     + Object.entries(levels).map(([level, points]) => dots(points, `var(--${level})`, pitch * 0.62, level === 'usual' ? 0.62 : 1)).join('');
 }
 
-/** A white label next to a line at x, kept inside the chart. */
+/** A white label centered over a line at x. At the edges of the chart it ends flush with them. */
 export function tip(x, width, chartWidth, title, text) {
-  const left = f1(x + width + 8 > chartWidth ? Math.max(0, x - width - 8) : x + 8);
-  return `<rect x="${left}" y="0" width="${width}" height="36" rx="9" fill="var(--paper)"/><text class="tip" x="${left + 9}" y="15">${title}</text><text class="tip small" x="${left + 9}" y="29">${text}</text>`;
+  const left = f1(clamp(x - width / 2, 0, chartWidth - width));
+  const middle = f1(left + width / 2);
+  return `<rect x="${left}" y="0" width="${width}" height="36" rx="9" fill="var(--paper)"/><text class="tip" x="${middle}" y="15" text-anchor="middle">${title}</text><text class="tip small" x="${middle}" y="29" text-anchor="middle">${text}</text>`;
 }
+/** A width for that label. Fonts differ from phone to phone, so it leaves some room. */
+export const tipWidth = (title, text) => Math.ceil(Math.max(title.length * 6.6, text.length * 5.6, 44) + 20);
 
 // MARK: The body
 
