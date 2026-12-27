@@ -143,6 +143,7 @@ function scoreCard(s) {
   return card('activity', 'Stress score', when, `<div class="line end"><span><span class="big">${Math.round(day.score)}</span><span class="of"> /100</span></span><span class="soft right">${parts}<br>Your normal is 50</span></div>${week(s)}`);
 }
 
+const TIP = 122; // width of the label on the day chart
 const dayChart = (s) => {
   const key = s.ui.picked;
   const day = s.results[key];
@@ -151,15 +152,17 @@ const dayChart = (s) => {
   const labels = [[0, FIRST, 'start'], [102, 12, 'middle'], [204, 18, 'middle'], [306, 24, 'end']].map(([x, h, anchor]) => `<text x="${x}" y="147" text-anchor="${anchor}">${hour(h)}</text>`).join('');
   const long = day.daytime.episodes.map((e) => `${clock(e.start)} to ${clock(e.end)}`);
   return card('clock', 'Through the day', `<span class="key"><svg width="18" height="2" viewBox="0 0 18 2" aria-hidden="true"><line x2="18" y1="1" y2="1" stroke="#fff" stroke-opacity=".7" stroke-dasharray="2 4"/></svg>Your normal</span>`,
-    `<svg id="day" viewBox="0 0 306 148" tabindex="0" role="slider" aria-label="Time of day" aria-valuemin="0" aria-valuemax="${COLUMNS - 1}" aria-valuenow="0">
+    `<div class="slider" id="slider"><svg id="day" viewBox="0 0 306 148" tabindex="0" role="slider" aria-label="Time of day" aria-valuemin="0" aria-valuemax="${COLUMNS - 1}" aria-valuenow="0">
       <g transform="translate(0 40)">${matrix(columns(day).map((w) => w?.score ?? null), 4.25, 20)}</g>
       <line x1="0" x2="306" y1="82.5" y2="82.5" stroke="#fff" stroke-opacity=".5" stroke-dasharray="2 4"/>
-      ${checks.map((x) => `<circle cx="${f1(x)}" cy="131" r="3.4" fill="var(--pick)"/>`).join('')}${labels}<g id="pin"></g></svg>
+      ${checks.map((x) => `<circle cx="${f1(x)}" cy="131" r="3.4" fill="var(--pick)"/>`).join('')}${labels}</svg>
+      <svg class="pin" viewBox="0 0 306 148" aria-hidden="true"><line x1="0" x2="0" y1="38" y2="125" stroke="#fff" stroke-dasharray="3 3"/></svg>
+      <svg class="pin" viewBox="0 0 306 148" aria-hidden="true">${tip(-8, TIP, 306, '', '')}</svg></div>
     <div class="line soft"><span id="readout" aria-live="polite">Slide across to see any time</span>${checks.length ? '<span class="key"><i class="spot"></i>Check-in</span>' : ''}</div>
     ${long.length ? `<p>${soft('High for 45 minutes or more:')} ${list(long)}.</p>` : ''}`);
 };
 
-/** The line and label at one quarter hour of the day chart. */
+/** The line and label at one quarter hour of the day chart. `line` and `label` are places in percent of its width. */
 export function pin(s, column) {
   const key = s.ui.picked;
   const w = columns(s.results[key])[column];
@@ -167,7 +170,10 @@ export function pin(s, column) {
   const time = dayStart(key) + (FIRST + column / 4) * HOUR;
   const [title, text] = w ? [`Stress ${Math.round(w.score)}`, `${clock(time)}, ${Math.round(w.bpm)} bpm`] : ['No reading', clock(time)];
   return {
-    svg: `<line x1="${f1(x)}" x2="${f1(x)}" y1="4" y2="125" stroke="#fff" stroke-dasharray="3 3"/>${tip(x, 122, 306, title, text)}`,
+    line: f1((x / 306) * 100),
+    label: f1((clamp(x - TIP / 2, 0, 306 - TIP) / 306) * 100),
+    title,
+    text,
     readout: w ? 'Each column is 15 minutes' : time > Date.now() ? 'Still to come' : 'Moving, asleep or not worn',
     spoken: `${title}, ${text}`,
   };

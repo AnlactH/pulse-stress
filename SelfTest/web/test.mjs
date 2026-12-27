@@ -298,7 +298,7 @@ const wrong = [];
 /** Draws a screen and looks for holes in the text and open tags. */
 function shows(data, view, more) {
   const s = screen(data, view, more);
-  const html = page(s) + pin(s, 30).svg + pin(s, 30).readout + mood(s);
+  const html = page(s) + JSON.stringify(pin(s, 30)) + mood(s);
   drawnScreens++;
   const at = html.search(/undefined|NaN|null|Infinity|\[object|°F/);
   const hole = at < 0 ? null : html.slice(Math.max(0, at - 30), at + 20);
@@ -352,6 +352,49 @@ const sleepText = plain(shows(rested, { tab: 'trends', metric: 'sleep' }));
 const owed = Object.values(sleepBalance(rested.days)).at(-1).debt;
 check(/Average sleep \d\.\d h/.test(sleepText) && sleepText.includes(`Sleep debt ${(owed / 60).toFixed(1)} h`) && !sleepText.includes('The band is'), 'The sleep chart gives the average and the sleep debt in plain words');
 check(plain(shows(rested)).includes('Sleep debt') && ['stress', 'hrv', 'rhr'].every((metric) => !plain(shows(rested, { tab: 'trends', metric })).includes('Sleep debt')), 'Sleep debt is on the day and only on the sleep chart');
+const spots = Array.from({ length: 72 }, (_, i) => pin(screen(sample()), i));
+check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > spots[i - 1].line && p.label >= spots[i - 1].label))), 'The marker on the day chart moves evenly and its label stays inside');
+
+// The vibration, with the rules of WebKit's switch: following starts 200 ms after the finger
+// lands, and it ticks each time the finger is on another side of the switch's middle.
+{
+  const [realClock, realTimer] = [performance.now, globalThis.setTimeout];
+  let clock = 1000;
+  const later = [];
+  const box = { style: {}, checked: false, setAttribute() {}, offsetWidth: 333 };
+  globalThis.HTMLInputElement = class {};
+  HTMLInputElement.prototype.switch = true;
+  globalThis.document = { createElement: () => box };
+  performance.now = () => clock;
+  globalThis.setTimeout = (run) => later.push(run);
+  const { haptics } = await import('../../web/haptic.mjs');
+  const right = () => 100 - (parseFloat(/X\((.*)px/.exec(box.style.transform)?.[1]) || 0) > 333 / 2;
+  const slide = (checked, ms) => {
+    box.checked = checked;
+    const feel = haptics({ append() {} });
+    feel.down();
+    const landed = clock;
+    let [side, steps, ticks] = [null, 0, 0];
+    while (clock < landed + ms) {
+      clock += 40;
+      if (feel.ready()) steps++;
+      feel.step();
+      if (clock >= landed + 200) { if (side != null && right() !== side) ticks++; side = right(); }
+    }
+    return steps > 5 && ticks === steps;
+  };
+  check(slide(false, 900) && slide(true, 940), 'Each step of a slide gives one vibration on an iPhone');
+  const feel = haptics({ append() {} });
+  feel.down();
+  feel.leave();
+  const gone = box.style.display === 'none';
+  later.splice(0).forEach((run) => run());
+  check(gone && box.style.display === '' && box.style.transform === '', 'Scrolling the page over the chart gives none');
+  performance.now = realClock;
+  globalThis.setTimeout = realTimer;
+  delete globalThis.document;
+  delete globalThis.HTMLInputElement;
+}
 const css = readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8');
 check(css.includes('#app :focus { outline: none; }') && css.includes('-webkit-tap-highlight-color: transparent'), 'A tapped chart gets no colored frame from the browser');
 const worse = [['hrv', 0.8], ['rhr', 1.1], ['resp', 1.1], ['temp', 1.05]].every(([signal, factor]) => {

@@ -3,6 +3,7 @@ import { api, finishSignIn, forgetToken, pasteCode, secret, setSecret, signIn, s
 import { sync } from './sync.mjs';
 import { learnMix } from './personal.mjs';
 import { demoData } from './demo.mjs';
+import { haptics } from './haptic.mjs';
 import { COLUMNS, columns, daysAgo, esc, mood, page, pin, welcome } from './screens.mjs';
 
 const STORE = 'pulse-stress.data';
@@ -49,6 +50,7 @@ const stored = () => snapshot() + localStorage.getItem(STORE);
 
 /** @param keep keep what is being typed, for updates that the user did not ask for */
 function render({ keep = false } = {}) {
+  if (keep && sliding) { waiting = true; return; } // not under a moving finger
   drawn = stored();
   // Left open overnight: move on with the day.
   if (!demo && drawnOn !== today()) { if (ui.picked === drawnOn) ui.picked = today(); drawnOn = today(); }
@@ -64,31 +66,83 @@ function render({ keep = false } = {}) {
 }
 function tell(text) { note = text; render(); scrollTo({ top: 0 }); }
 
-/** Sliding along the day chart. */
+let sliding = false; // a finger moves along the day chart
+let waiting = false; // an update that came in meanwhile
+let seen = null; // where the marker was left
+
+/** Sliding along the day chart. A sideways finger moves the marker, any other scrolls the page. */
 function bindDay() {
+  const host = document.getElementById('slider');
+  if (!host) return;
   const chart = document.getElementById('day');
-  if (!chart) return;
-  const all = columns(results[ui.picked]);
-  const peak = all.reduce((best, w, i) => (w && w.score > (all[best]?.score ?? -1) ? i : best), 0);
-  let at = peak;
-  const show = (column, asked = true) => {
-    at = Math.min(Math.max(column, 0), COLUMNS - 1);
-    const p = pin(state(), at);
-    document.getElementById('pin').innerHTML = p.svg;
-    if (asked) document.getElementById('readout').textContent = p.readout;
-    chart.setAttribute('aria-valuenow', at);
+  const readout = document.getElementById('readout');
+  const [line, label] = host.querySelectorAll('.pin');
+  const [title, text] = label.querySelectorAll('text');
+  const day = ui.picked;
+  const known = [];
+  let at = null;
+  /** @returns whether the marker moved */
+  const show = (column) => {
+    const next = Math.min(Math.max(column, 0), COLUMNS - 1);
+    if (next === at) return false;
+    const p = known[next] ??= pin(state(), next);
+    line.style.transform = `translateX(${p.line}%)`;
+    label.style.transform = `translateX(${p.label}%)`;
+    title.textContent = p.title;
+    text.textContent = p.text;
+    if (at != null || seen?.day === day) {
+      if (readout.textContent !== p.readout) readout.textContent = p.readout;
+      seen = { day, column: next };
+    }
+    chart.setAttribute('aria-valuenow', next);
     chart.setAttribute('aria-valuetext', p.spoken);
+    at = next;
+    return true;
   };
-  const follow = (event) => {
-    const box = chart.getBoundingClientRect();
-    show(Math.floor(((event.clientX - box.left) / box.width) * COLUMNS));
+  const all = columns(results[day]);
+  show(seen?.day === day ? seen.column : all.reduce((best, w, i) => (w && w.score > (all[best]?.score ?? -1) ? i : best), 0));
+
+  const feel = haptics(host);
+  let finger = null;
+  const under = (event) => {
+    const box = finger?.box ?? host.getBoundingClientRect();
+    return Math.floor(((event.clientX - box.left) / box.width) * COLUMNS);
   };
-  show(peak, false);
-  chart.onpointerdown = follow;
-  chart.onpointermove = follow; // a finger only moves while it touches
+  const step = (event) => { if (show(under(event))) feel.step(); };
+  host.onpointerdown = (event) => {
+    if (event.pointerType !== 'touch') { show(under(event)); return; }
+    if (finger) return;
+    finger = { id: event.pointerId, x: event.clientX, y: event.clientY, last: event.clientY, way: null, box: host.getBoundingClientRect() };
+  };
+  host.onpointermove = (event) => {
+    if (event.pointerType !== 'touch') { show(under(event)); return; }
+    if (event.pointerId !== finger?.id) return;
+    const [dx, dy] = [Math.abs(event.clientX - finger.x), Math.abs(event.clientY - finger.y)];
+    if (!finger.way && Math.max(dx, dy) >= 4) {
+      finger.way = dx >= dy ? 'along' : 'page';
+      if (finger.way === 'page') feel.leave();
+      else { sliding = true; document.body.dataset.sliding = ''; }
+    }
+    if (finger.way === 'along') step(event);
+    // The browser scrolls and cancels the touch before this. If it doesn't, scroll for it.
+    else if (finger.way === 'page' && dy > 24) scrollBy(0, finger.last - event.clientY);
+    finger.last = event.clientY;
+  };
+  host.onpointerup = host.onpointercancel = (event) => {
+    if (event.pointerId !== finger?.id) return;
+    if (event.type === 'pointercancel') feel.leave();
+    else { if (!finger.way) step(event); feel.up(); }
+    finger = null;
+    sliding = false;
+    delete document.body.dataset.sliding;
+    if (waiting) { waiting = false; render({ keep: true }); }
+  };
+  host.addEventListener('touchstart', () => feel.down(), { passive: true }); // now the touch belongs to the switch
+  // Once the finger slides, the page stays still. The switch takes care of that itself when it is ready.
+  host.addEventListener('touchmove', (event) => { if (finger?.way === 'along' && !feel.ready() && event.cancelable) event.preventDefault(); }, { passive: false });
   chart.onkeydown = (event) => {
-    const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
-    if (step) { event.preventDefault(); show(at + step); }
+    const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+    if (by) { event.preventDefault(); show(at + by); }
   };
 }
 
