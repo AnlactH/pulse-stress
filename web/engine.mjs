@@ -148,32 +148,44 @@ export function restWindows(day, nextDay, heart, steps, maxHR) {
 }
 
 /**
- * Sleep need and sleep debt, in minutes, for each night with sleep. The need is 7 h 36 min
- * plus 30% of the debt from before. `next` is the need after this night.
- * @returns day key -> {need, share, debt, next}, share in percent
+ * Hours of sleep the National Sleep Foundation recommends at an age, from and to
+ * (Hirshkowitz 2015). Without an age, those for adults. The Swift app uses 7.6 h for everyone.
  */
-export function sleepBalance(days) {
-  const needWith = (debt) => Math.min(456 + debt * 0.3, 606);
+export function sleepRange(age) {
+  const years = age >= 1 && age <= 110 ? Number(age) : 30;
+  return years < 14 ? [9, 11] : years < 18 ? [8, 10] : years < 65 ? [7, 9] : [7, 8];
+}
+/** The middle of that range, in minutes. */
+export const sleepNeed = (age) => mean(sleepRange(age)) * 60;
+
+/**
+ * Sleep debt, in minutes, after each night with sleep: what is missing from the need
+ * at this age, added up. Longer nights pay it back, and it stops at 5 h.
+ * @returns day key -> {base, extra, share, debt}. `base` is the need at this age and `extra`
+ *   30% of the debt from before. `share` is the sleep as a percentage of both.
+ */
+export function sleepBalance(days, age) {
+  const base = sleepNeed(age);
   const result = {};
   let debt = 0;
   for (const key of Object.keys(days).sort()) {
     const slept = (days[key].sleeps ?? []).reduce((a, s) => a + s.asleep, 0);
     if (slept <= 0) continue;
-    const need = needWith(debt);
-    debt = Math.min(Math.max(debt + Math.min(456 - slept, 180), 0), 300);
-    result[key] = { need, share: Math.min(100, (slept / need) * 100), debt, next: needWith(debt) };
+    const extra = debt * 0.3;
+    debt = Math.min(Math.max(debt + base - slept, 0), 300);
+    result[key] = { base, extra, share: Math.min(100, (slept / (base + extra)) * 100), debt };
   }
   return result;
 }
 /** Sleep as a percentage of need. */
-export const sleepPerformance = (days) => Object.fromEntries(Object.entries(sleepBalance(days)).map(([key, s]) => [key, s.share]));
+export const sleepPerformance = (days, age) => Object.fromEntries(Object.entries(sleepBalance(days, age)).map(([key, s]) => [key, s.share]));
 
 // MARK: Analysis
 
 /**
  * @param days day key -> {date, hrv, rhr, resp, temp, sleeps, workouts, rest, restStatus}
  * @param mix optional personal weights from personal.mjs: {day, signals}. Without it
- *   the scores are the same as in the Swift app.
+ *   the scores are those of the Swift app, apart from the sleep need.
  */
 export function analyze(days, performance = sleepPerformance(days), mix = null) {
   const keys = Object.keys(days).sort();

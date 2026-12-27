@@ -1,6 +1,6 @@
 // The four screens and what surrounds them. Everything here only turns the state into
 // HTML, so it can be tested without a browser. Taps are handled in app.mjs.
-import { SIGNALS, addDays, agreement, dayKey, dayStart, levelOf, mean, measuredAt, nightReading, nightValue, percentile, sd, sleepBalance } from './engine.mjs';
+import { SIGNALS, addDays, agreement, dayKey, dayStart, levelOf, mean, measuredAt, nightReading, nightValue, percentile, sd, sleepBalance, sleepNeed, sleepRange } from './engine.mjs';
 import { awaitingCode, redirectURI, secret, staysSignedIn } from './health.mjs';
 import { AGE_DAYS, AGE_SETTLED, NEED, bodyAge } from './personal.mjs';
 import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, tip } from './draw.mjs';
@@ -191,10 +191,15 @@ const inHours = (minutes) => `${(minutes / 60).toFixed(1)} h`;
 /** The debt stops counting at 5 hours, so the real one may be larger. */
 const debtHours = (minutes) => (minutes >= 300 ? '5+' : (minutes / 60).toFixed(1));
 
+const hasAge = (s) => s.data.age >= 1 && s.data.age <= 110;
+/** 480 -> "8 h", 450 -> "7.5 h" */
+const neat = (minutes) => `${+(minutes / 60).toFixed(1)} h`;
+const needs = (s) => `${hasAge(s) ? `At ${esc(s.data.age)}, you` : 'Adults'} need ${neat(sleepNeed(s.data.age))} a night`;
+
 function sleepDebt(s) {
-  const night = sleepBalance(s.data.days)[s.ui.picked];
+  const night = sleepBalance(s.data.days, s.data.age)[s.ui.picked];
   if (!night) return '';
-  return `<section class="slim"><h2><span class="badge">${icon('bed')}</span><span>Sleep debt<br><small class="soft">${s.ui.picked === today() ? `You need ${inHours(night.next)} tonight` : 'After this night'}</small></span></h2><span class="mid">${night.debt < 3 ? 'None' : `${debtHours(night.debt)}<small class="soft"> h</small>`}</span></section>`;
+  return `<section class="slim"><h2><span class="badge">${icon('bed')}</span><span>Sleep debt<br><small class="soft">${needs(s)}</small></span></h2><span class="mid">${night.debt < 3 ? 'None' : `${debtHours(night.debt)}<small class="soft"> h</small>`}</span></section>`;
 }
 
 const ROW = 52;
@@ -251,7 +256,11 @@ function tellNight(s, all) {
   if (r.value == null) return soft(`No ${n.name === 'HRV' ? 'HRV' : n.name.toLowerCase()} reading for this night.`);
   if (r.score == null) return soft('After 5 nights, this is compared with your usual.');
   const tinted = (text) => `<span${isUsual(r.score) ? '' : ` style="color:${color(r.score)}"`}>${text}</span>`;
-  if (n.key === 'sleep') return `${tinted(`You got ${Math.round(r.part.value)}% of the ${inHours(sleepBalance(s.data.days)[s.ui.picked].need)} you needed.`)} ${soft(`Your usual is ${Math.round(r.part.typical)}%. Sleep debt raises what you need.`)}`;
+  if (n.key === 'sleep') {
+    const { base, extra } = sleepBalance(s.data.days, s.data.age)[s.ui.picked];
+    const goal = extra < 3 ? `the ${neat(base)} you need.` : `${neat(base + extra)}: the ${neat(base)} you need and ${neat(extra)} for your sleep debt.`;
+    return `${tinted(`You got ${Math.round(r.part.value)}% of ${goal}`)} ${soft(`Your usual is ${Math.round(r.part.typical)}%.`)}`;
+  }
   const off = away(n, r);
   return off ? `${tinted(`${off} ${r.usual.toFixed(n.digits)}${n.unit}.`)} ${soft(isBad(r.score) ? n.high : n.low)}` : `${n.name} is in your usual range, around ${r.usual.toFixed(n.digits)}${n.unit}.`;
 }
@@ -324,7 +333,7 @@ function dayByDay(s) {
 
 /** Sleep debt after each night as columns of dots. A row is 20 minutes, so that 15 rows are the most it counts. */
 function debtByDay(s) {
-  const nights = sleepBalance(s.data.days);
+  const nights = sleepBalance(s.data.days, s.data.age);
   if (!Object.keys(nights).length) return '';
   const { count, keys, at, width, highlight, label } = across(s);
   const wide = count === 14 ? 4 : 2;
@@ -338,9 +347,9 @@ function debtByDay(s) {
   const night = nights[at];
   const hit = (k, i) => `<rect class="hit" data-debt="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${nights[k] ? `sleep debt ${debtHours(nights[k].debt)} h` : 'no reading'}" x="${f1(i * width)}" y="0" width="${f1(width)}" height="95"/>`;
   return card('bed', 'Sleep debt', `<span class="when">${dayName(at, { weekday: 'short', month: 'short', day: 'numeric' })}</span>`, `
-    <div class="line end"><span><span class="big">${night ? debtHours(night.debt) : '–'}</span><span class="of"> h</span></span><span class="soft right">${night ? `Slept ${nightValue(s.data.days[at], 'sleep').toFixed(1)} h<br>Needed ${inHours(night.need)}` : 'No sleep reading'}</span></div>
+    <div class="line end"><span><span class="big">${night ? debtHours(night.debt) : '–'}</span><span class="of"> h</span></span><span class="soft right">${night ? `Slept ${nightValue(s.data.days[at], 'sleep').toFixed(1)} h<br>Needed ${inHours(night.base)}` : 'No sleep reading'}</span></div>
     <svg viewBox="0 0 306 95" role="group" aria-label="Sleep debt by day">${highlight(0, 95)}${dots(ground, 'var(--dim)', 1.7, 0.7)}${dots(left, 'var(--raised)', 3)}${dots(chosen, 'var(--pick)', 3)}${keys.map((k, i) => label(k, 89) + hit(k, i)).join('')}</svg>
-    <p class="soft">Short nights add to it, longer nights pay it back.</p>`);
+    <p class="soft">${needs(s)}. Short nights add to the debt, longer nights pay it back.${hasAge(s) ? '' : ' To fit it to you, add your age in Settings.'}</p>`);
 }
 
 function hours(s) {
@@ -505,7 +514,14 @@ function how(s) {
   const nightNames = { hrv: 'HRV', rhr: 'resting pulse', sleep: 'sleep', resp: 'breathing', temp: 'skin' };
   const { status, have, before: was, after } = s.learned;
   const r = bodyAge(s.data.days, s.data);
-  const debt = Object.values(sleepBalance(s.data.days)).at(-1)?.debt;
+  const owed = Object.entries(sleepBalance(s.data.days, s.data.age));
+  const debt = owed.at(-1)?.[1].debt;
+  const [low, high] = sleepRange(s.data.age);
+  let count = ''; // the latest night as an example, unless the debt stopped at 0 or 5 h
+  if (debt > 0 && debt < 300) {
+    const [a, b, c, d] = [owed.at(-2)?.[1].debt ?? 0, owed.at(-1)[1].base, nightValue(s.data.days[owed.at(-1)[0]], 'sleep') * 60, debt].map((v) => (v / 60).toFixed(1));
+    count = `<br>${a} + ${b} − ${c} ${(Number(a) + Number(b) - Number(c)).toFixed(1) === d ? '=' : '≈'} ${d}`;
+  }
   const signed = (v) => `${v < 0 ? '−' : '+'} ${Math.abs(v).toFixed(1)}`;
   const age = r.status === 'ready' ? shownAge(s, r).age : null;
   const rows = [
@@ -514,7 +530,7 @@ function how(s) {
     ['reading', 'Each reading', '0 to 100', 'distance = (today − usual) ÷ usual swing<br>score = 100 ÷ (1 + e<sup>−1.1 × distance</sup>)', 'Your usual scores 50. One normal swing worse scores 75, two score 90. For HRV and sleep, lower is worse. Nights compare with your last 30, days with your last 14.'],
     ['day', 'Day score', right(daytime), 'pulse − your usual at that time', 'Measured every 15 minutes while you are awake and still. Walking, workouts and naps are left out.'],
     ['night', 'Night score', right(night), Object.entries(percents(mix.signals)).map(([k, v]) => `${v}% ${nightNames[k]}`).join(' + '), 'Low HRV, short sleep, a high pulse, fast breathing and warm skin raise it. Sleep counts as the share you got of what you needed.'],
-    ['debt', 'Sleep debt', debt == null ? '–' : `${debtHours(debt)} h`, 'debt = earlier debt + 7.6 h − sleep', 'It stays between 0 and 5 h, and one night adds 3 h at most. Longer nights pay it back. You need 7.6 h plus 30% of the debt.'],
+    ['debt', 'Sleep debt', debt == null ? '–' : `${debtHours(debt)} h`, `debt = earlier debt + ${neat(sleepNeed(s.data.age))} − sleep${count}`, `Experts recommend ${low} to ${high} h ${hasAge(s) ? `at ${esc(s.data.age)}` : 'for adults'}. The middle counts as what you need. The debt stays between 0 and 5 h. For the night score, 30% of it is added to what you need.`],
     ['tuning', 'Tuning', status === 'learning' ? `${have.checkIns} of ${NEED.checkIns}` : tuned ? 'On' : 'Off', 'new weight = standard + what check-ins show',
       `Readings that follow how you feel count more (Bayesian ridge regression). It needs ${NEED.checkIns} check-ins over ${NEED.days} days, and is only used if it beats the standard on days it has not seen.${status === 'personal' ? ` Of two moments, it picked the more stressful one ${percent(after)} of the time, the standard ${percent(was)}.` : ''}`],
     ['age', 'Body age', age == null ? '–' : `About ${age}`, `years = 8 × log₂(risk)${age == null ? '' : `<br>${s.data.age} ${r.parts.filter((p) => !none(p.years)).map((p) => `${signed(p.years)} ${p.key}`).join(' ')}`}`, `The risk of dying doubles about every 8 years of age, so large studies let habits be turned into years. ${r.parts?.some((p) => p.key === 'fitness') === false ? 'Steps count half, because active people also have a lower pulse.' : 'Pulse and steps count half, because they overlap with fitness.'}`],
@@ -525,7 +541,9 @@ function how(s) {
 /** What the formulas rest on: topic, then for each study its name, its number at PubMed and what it found. */
 const RESEARCH = [
   ['stress', 'Stress and HRV', [['Kim 2018, Psychiatry Investigation', 29486547, 'A review of studies on stress. In most of them HRV changed under stress, usually because the calming part of the nervous system was less active.']]],
-  ['debt', 'Sleep debt', [['Van Dongen 2003, Sleep', 12683469, 'Short nights add up. After two weeks with 6 hours or less, attention was as poor as after up to two nights without sleep.']]],
+  ['debt', 'Sleep debt', [
+    ['Hirshkowitz 2015, Sleep Health', 29073398, 'An expert panel recommends 8 to 10 hours for teenagers, 7 to 9 for adults and 7 to 8 from age 65. Sleep debt counts with the middle.'],
+    ['Van Dongen 2003, Sleep', 12683469, 'Short nights add up. Attention slipped with every hour awake beyond 15.8 a day, which leaves 8.2 for sleep. After two weeks with 6 hours or less it was as poor as after up to two nights without sleep.']]],
   ['fitness', 'Cardio fitness', [
     ['Lang 2024, British Journal of Sports Medicine', 38599681, 'Each step in fitness (3.5 ml/kg/min) went with an 11 to 17% lower risk of dying. Body age uses 11%.'],
     ['Kaminsky 2015, Mayo Clinic Proceedings', 26455884, 'Typical fitness by age and sex, measured on treadmills.']]],
@@ -541,7 +559,7 @@ const RESEARCH = [
 
 const research = (s) => card('book', 'Research', '', `${folds('study', s.ui.study, RESEARCH.map(([id, title, studies]) => [id, title, studies.length > 1 ? `${studies.length} studies` : '1 study',
   studies.map(([name, number, found]) => `<p><a href="https://pubmed.ncbi.nlm.nih.gov/${number}/" target="_blank" rel="noopener">${name}</a><br>${soft(found)}</p>`).join('')]))}
-  <p class="soft">The weights in the stress score and the 7.6 h of sleep you need are not from these studies. Your check-ins adjust the weights.</p>`);
+  <p class="soft">The weights in the stress score are not from these studies. They are a starting point that your check-ins adjust.</p>`);
 
 const secretField = () => `<label>Client secret<input id="secret" type="password"${secret() ? ' placeholder="Saved on this phone"' : ''} autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
 const secretHelp = 'Find it in your <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Google project</a>: open Stress tracker, tap Add secret and copy the new one. Treat it like a password. It is stored only on this phone and sent only to Google.';

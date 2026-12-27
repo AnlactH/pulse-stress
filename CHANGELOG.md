@@ -15,8 +15,9 @@ All notable changes to this project are documented here. The format is based on
   signal should count. Only used when it predicts check-ins on unseen days better than the
   standard score, can be switched off, and can be sent to the widget.
 - **Sleep debt** in the web tracker: on each day, as its own chart under Trends, and explained under
-  "How it works". The score already used it, so no score changes.
-- **Research** on the score page of the web tracker: the 10 studies behind the formulas, what each
+  "How it works". The need depends on the age: the middle of the recommended hours, which is 8 h
+  for adults, instead of 7.6 h for everyone. That moves stress scores by a few points at most.
+- **Research** on the score page of the web tracker: the 11 studies behind the formulas, what each
   one found, and a link to it at PubMed.
 - The background of the web tracker follows the score of the open reading, from green when it is
   low to a soft red when it is high, without steps.

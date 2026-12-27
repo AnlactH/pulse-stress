@@ -17,7 +17,7 @@ export function demoData() {
     const start = dayStart(key);
     const tense = [0, 5, 6, 12].includes(i); // stressful days
     const wake = 7 + noise(0.4);
-    const bed = -0.8 + noise(0.5);
+    const bed = -1.8 + noise(0.8);
     days[key] = {
       date: key,
       hrv: (tense ? 45 : 58) + noise(7),
@@ -25,7 +25,7 @@ export function demoData() {
       resp: 14.4 + noise(0.5),
       temp: 34.2 + noise(0.4),
       vo2: 44 + noise(0.6),
-      sleeps: [{ start: start + bed * H, end: start + wake * H, asleep: (wake - bed) * 60 * (tense ? 0.8 : 0.93), main: true }],
+      sleeps: [{ start: start + bed * H, end: start + wake * H, asleep: (wake - bed) * 60 * (tense ? 0.72 : 0.93), main: true }],
       workouts: i % 3 === 1 ? [{ start: start + 18 * H, end: start + 18.75 * H }] : [],
     };
     const heart = [];

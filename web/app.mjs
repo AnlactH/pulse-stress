@@ -1,4 +1,4 @@
-import { addDays, analyze, dayKey, measuredAt } from './engine.mjs';
+import { addDays, analyze, dayKey, measuredAt, sleepPerformance } from './engine.mjs';
 import { api, finishSignIn, forgetToken, pasteCode, secret, setSecret, signIn, signOut, signedIn, snapshot, staysSignedIn, takeAnswer } from './health.mjs';
 import { sync } from './sync.mjs';
 import { learnMix } from './personal.mjs';
@@ -34,10 +34,11 @@ function save() {
   try { localStorage.setItem(STORE, JSON.stringify(data)); } catch { note = 'This phone is out of storage, so the last change was not saved.'; }
 }
 function compute() {
-  standard = analyze(data.days);
+  const slept = sleepPerformance(data.days, data.age);
+  standard = analyze(data.days, slept);
   for (const c of data.checkIns) c.score = measuredAt(c.t, standard) ?? c.score ?? null;
   learned = learnMix(data.checkIns, standard);
-  tuned = learned.mix ? analyze(data.days, undefined, learned.mix) : standard;
+  tuned = learned.mix ? analyze(data.days, slept, learned.mix) : standard;
   results = data.adjust ? tuned : standard;
 }
 const maxHR = () => 208 - 0.7 * (Number(data.age) || 30);
@@ -216,6 +217,7 @@ const actions = {
   saveAbout() {
     data.age = document.getElementById('age').value;
     data.sex = document.getElementById('sex').value;
+    compute();
     save();
     tell('Saved.');
   },
@@ -225,6 +227,7 @@ const actions = {
     data.age = String(Math.round(age));
     data.sex = document.getElementById('body-sex').value;
     note = null;
+    compute();
     save();
     render();
   },

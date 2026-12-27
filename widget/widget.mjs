@@ -218,7 +218,7 @@ function column(parent, width, height, spacing = 0) {
 /** What to show today. */
 function summary() {
   const today = dayKey(Date.now());
-  const result = analyze(data.days, undefined, data.mix)[today];
+  const result = analyze(data.days, sleepPerformance(data.days, data.age), data.mix)[today];
   const until = data.cache[today]?.heart.at(-1)?.[0];
   const base = { today, result, until };
   if (!data.connected) return { ...base, title: 'Tap to sign in', hint: 'Google sign-in needed' };

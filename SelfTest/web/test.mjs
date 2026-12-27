@@ -1,7 +1,7 @@
 // Same scenarios as the "Stress engine" section of the Swift self-tests, plus
 // a sync against a fake Google Health API. Run: node SelfTest/web/test.mjs
 import { readFileSync } from 'node:fs';
-import { addDays, agreement, analyze, dayKey, dayStart, heartMinutes, levelOf, measuredAt, restWindows, sleepBalance } from '../../web/engine.mjs';
+import { addDays, agreement, analyze, dayKey, dayStart, heartMinutes, levelOf, measuredAt, restWindows, sleepBalance, sleepNeed, sleepPerformance } from '../../web/engine.mjs';
 import { AGE_DAYS, NEED, bodyAge, learnMix, typicalFitness } from '../../web/personal.mjs';
 import { fakeHealth } from './fake-health.mjs';
 
@@ -284,10 +284,11 @@ const TODAY = dayKey(Date.now());
 const VIEW = { tab: 'today', organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null, weight: 'hrv', how: null, study: null, row: null, sheet: false, saved: null };
 const scored = new Map(); // scoring takes longer than drawing, so do it once for each data set
 function score(data) {
-  const standard = analyze(data.days);
+  const slept = sleepPerformance(data.days, data.age);
+  const standard = analyze(data.days, slept);
   for (const c of data.checkIns) c.score = measuredAt(c.t, standard) ?? c.score;
   const learned = learnMix(data.checkIns, standard);
-  scored.set(data, { standard, learned, tuned: learned.mix ? analyze(data.days, undefined, learned.mix) : standard });
+  scored.set(data, { standard, learned, tuned: learned.mix ? analyze(data.days, slept, learned.mix) : standard });
 }
 function screen(data, view = {}, more = {}) {
   if (!scored.has(data)) score(data);
@@ -345,15 +346,23 @@ for (const d of Object.values(unfit.days)) delete d.vo2;
 const ageText = (d) => plain(shows(d, { tab: 'score', how: 'age' }));
 check(ageText(sample()).includes('Pulse and steps count half') && !ageText(unfit).includes('Pulse and steps count half') && ageText(unfit).includes('Steps count half'), 'Body age explains how much the pulse counts, with and without cardio fitness');
 const nights = (...hours) => Object.fromEntries(hours.map((h, i) => [`2026-01-0${i + 1}`, { sleeps: h ? [{ start: 0, end: 1, asleep: h * 60, main: true }] : [] }]));
-const debts = (...hours) => Object.values(sleepBalance(nights(...hours))).map((b) => +(b.debt / 60).toFixed(2));
-check(String(debts(6.6, 7.6, 9.6)) === '1,1,0' && String(debts(2, 2, 2)) === '3,5,5' && String(debts(6.6, 0, 6.6)) === '1,2' && Math.abs(sleepBalance(nights(5.6))['2026-01-01'].next - (456 + 0.3 * 120)) < 1e-9, 'Sleep debt grows with short nights, is paid back by long ones, and stops at 5 h');
+check([13, 14, 17, 18, 24, 64, 65, '', undefined, 0].map((age) => sleepNeed(age) / 60).join() === '10,9,9,8,8,8,7.5,8,8,8', 'The sleep need is the middle of the recommended hours for each age');
+const debts = (...hours) => Object.values(sleepBalance(nights(...hours), 24)).map((b) => +(b.debt / 60).toFixed(2));
+check(String(debts(7, 8, 10)) === '1,1,0' && String(debts(4.5, 2, 9)) === '3.5,5,4' && String(debts(7, 0, 7)) === '1,2' && sleepBalance(nights(7), 65)['2026-01-01'].debt === 30 && Math.abs(sleepBalance(nights(6, 8), 24)['2026-01-02'].share - 800 / 8.6) < 1e-9, 'Sleep debt grows with short nights, is paid back by long ones, and stops at 5 h');
 const rested = sample();
 Object.values(rested.days).forEach((d, i) => d.sleeps.forEach((n) => { n.asleep = i % 9 < 4 ? 400 : 510; }));
-const owed = Object.values(sleepBalance(rested.days)).at(-1).debt;
+rested.age = '24';
+const owed = Object.values(sleepBalance(rested.days, 24)).at(-1).debt;
 const cards = (data, view) => Object.fromEntries(shows(data, { tab: 'trends', ...view }).split('<section').map(plain).flatMap((t) => ['Day by day', 'Sleep debt'].filter((n) => t.includes(n)).map((n) => [n, t])));
 const [byDay, debtCard] = Object.values(cards(rested, { metric: 'sleep' }));
 check(/Average sleep \d\.\d h/.test(byDay) && !byDay.includes('The band is') && !byDay.includes('Sleep debt'), 'The sleep chart gives the average in plain words');
 check(debtCard.includes(`${(owed / 60).toFixed(1)} h`) && /Slept \d\.\d h\s*Needed \d\.\d h/.test(debtCard) && ['stress', 'hrv', 'rhr'].every((metric) => Object.keys(cards(rested, { metric })).join() === 'Day by day,Sleep debt'), 'Sleep debt has its own card below the day by day chart');
+// What the card shows has to add up: debt of the day before + needed - slept = debt.
+const account = Object.keys(rested.days).slice(-14).map((pick) => cards(rested, { pick })['Sleep debt'].match(/([\d.]+)(\+?) h\s*Slept ([\d.]+) h\s*Needed ([\d.]+) h/)).map((m) => ({ debt: +m[1], full: m[2] === '+', slept: +m[3], need: +m[4] }));
+check(account.length === 14 && account.every((n, i) => n.need === 8 && (!i || Math.abs(Math.min(Math.max(account[i - 1].debt + n.need - n.slept, 0), 5) - n.debt) < 0.16)), `Sleep debt adds up from the numbers shown (${account.map((n) => n.debt).join(' ')})`);
+const ageless = { ...rested, age: '' };
+const how = plain(shows(rested, { tab: 'score', how: 'debt' }));
+check(debtCard.includes('At 24, you need 8 h a night') && plain(shows(rested)).includes('At 24, you need 8 h a night') && cards(ageless)['Sleep debt'].includes('Adults need 8 h a night') && cards(ageless)['Sleep debt'].includes('add your age') && how.includes('7 to 9 h at 24') && how.includes('+ 8 h − sleep') && cards({ ...rested, age: '70' })['Sleep debt'].includes('At 70, you need 7.5 h'), 'Sleep debt says what is needed at the age entered');
 const tired = sample();
 for (const d of Object.values(tired.days)) for (const n of d.sleeps) n.asleep = 300;
 const awake = sample();
@@ -364,13 +373,13 @@ check(cards(tired)['Sleep debt'].includes('5+ h') && !cards(awake)['Sleep debt']
 const calm = glow(20);
 check(String(glow(35)) === String(calm) && calm[0].includes('#93ad62 100%') && glow(85)[0].includes('#b9655c 100%') && glow(100)[0] === glow(85)[0] && String(glow(null)) === String(glow(50)) && glow(50)[0].includes(' 0%'), 'The background goes from green over neutral to a soft red');
 const felt = (view) => mood(screen(rested, view));
-const day = analyze(rested.days)[TODAY];
+const day = analyze(rested.days, sleepPerformance(rested.days, 24))[TODAY];
 const of = (signal) => day.night.components.find((c) => c.signal === signal).score;
 check(['hrv', 'rhr', 'sleep'].every((metric) => felt({ tab: 'trends', metric }) === of(metric)) && ['sleep', 'resp', 'hrv', 'temp'].every((organ) => felt({ organ }) === of(organ))
   && felt({ organ: 'heart' }) === Math.max(of('hrv'), of('rhr')) && felt({ tab: 'trends', metric: 'hrv', pick: addDays(TODAY, -1) }) !== of('hrv') && felt({ tab: 'body' }) < 50 && mood(screen({ ...sample(), days: {} }, { organ: 'hrv' })) == null, 'The background follows the reading that is open');
 const topics = ['stress', 'debt', 'fitness', 'pulse', 'steps', 'sleep', 'years'].map((study) => shows(sample(), { tab: 'score', study }));
 const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">[A-Z][\w ]+ 20\d\d, /g)].map((m) => m[1]));
-check(papers.every((p) => p.length) && new Set(papers.flat()).size === 10 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 10 studies behind the formulas');
+check(papers.every((p) => p.length) && new Set(papers.flat()).size === 11 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 11 studies behind the formulas');
 const pages = [{}, { tab: 'body' }, { tab: 'trends' }, { tab: 'score' }].map((view) => plain(shows(sample(), view))).join(' ');
 check(!/to see why|give or take|What shapes it|large studies/i.test(pages), 'The pages leave out the hints that were removed');
 const spots = Array.from({ length: 72 }, (_, i) => pin(screen(sample()), i));
