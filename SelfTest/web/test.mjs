@@ -281,7 +281,7 @@ const { demoData } = await import('../../web/demo.mjs');
 const { mood, page, pin, welcome } = await import('../../web/screens.mjs');
 const { glow } = await import('../../web/draw.mjs');
 const TODAY = dayKey(Date.now());
-const VIEW = { tab: 'today', organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null, weight: 'hrv', how: null, row: null, sheet: false, saved: null };
+const VIEW = { tab: 'today', organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null, weight: 'hrv', how: null, study: null, row: null, sheet: false, saved: null };
 const scored = new Map(); // scoring takes longer than drawing, so do it once for each data set
 function score(data) {
   const standard = analyze(data.days);
@@ -368,6 +368,11 @@ const day = analyze(rested.days)[TODAY];
 const of = (signal) => day.night.components.find((c) => c.signal === signal).score;
 check(['hrv', 'rhr', 'sleep'].every((metric) => felt({ tab: 'trends', metric }) === of(metric)) && ['sleep', 'resp', 'hrv', 'temp'].every((organ) => felt({ organ }) === of(organ))
   && felt({ organ: 'heart' }) === Math.max(of('hrv'), of('rhr')) && felt({ tab: 'trends', metric: 'hrv', pick: addDays(TODAY, -1) }) !== of('hrv') && felt({ tab: 'body' }) < 50 && mood(screen({ ...sample(), days: {} }, { organ: 'hrv' })) == null, 'The background follows the reading that is open');
+const topics = ['stress', 'debt', 'fitness', 'pulse', 'steps', 'sleep', 'years'].map((study) => shows(sample(), { tab: 'score', study }));
+const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">[A-Z][\w ]+ 20\d\d, /g)].map((m) => m[1]));
+check(papers.every((p) => p.length) && new Set(papers.flat()).size === 10 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 10 studies behind the formulas');
+const pages = [{}, { tab: 'body' }, { tab: 'trends' }, { tab: 'score' }].map((view) => plain(shows(sample(), view))).join(' ');
+check(!/to see why|give or take|What shapes it|large studies/i.test(pages), 'The pages leave out the hints that were removed');
 const spots = Array.from({ length: 72 }, (_, i) => pin(screen(sample()), i));
 check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > spots[i - 1].line && p.label >= spots[i - 1].label))), 'The marker on the day chart moves evenly and its label stays inside');
 

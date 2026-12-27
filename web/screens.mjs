@@ -235,7 +235,7 @@ function tellNight(s, all) {
   if (!pick) {
     if (!scored.length) return soft('After 5 nights, these are compared with your usual.');
     const bad = scored.filter((n) => isBad(all[n.key].score)).map((n) => n.name).map((name, i) => (i && name !== 'HRV' ? name.toLowerCase() : name));
-    return `${bad.length ? `${list(bad)} ${bad.length > 1 ? 'were' : 'was'} worse than your usual.` : 'Nothing was worse than your usual.'} ${soft('Tap the body or a reading to see why.')}`;
+    return `${bad.length ? `${list(bad)} ${bad.length > 1 ? 'were' : 'was'} worse than your usual.` : 'Nothing was worse than your usual.'}`;
   }
   if (pick === 'heart') {
     const [hrv, rhr] = [NIGHT[2], NIGHT[3]].map((n) => [n, all[n.key]]);
@@ -425,11 +425,11 @@ function bodyScreen(s) {
     colors: Object.fromEntries(rows.filter((p) => p.part).map((p) => [p.organ, yearsColor(p.part.years)])),
     rates: { heart: 60 / (rows[2].part?.value ?? 60) },
   });
-  const tell = !chosen ? `Green makes you younger, orange older. ${soft('Tap the body or a reading to see why.')}`
+  const tell = !chosen ? 'Green makes you younger, orange older.'
     : chosen.part ? `<span style="color:${yearsColor(chosen.part.years)}">${chosen.name}: ${yearsText(chosen.part.years).toLowerCase()}.</span> ${soft(chosen.tell(chosen.part))}` : soft(chosen.none ?? 'There are too few days with this reading yet.');
-  return `${heading(`Your body is about ${age}`, `${off ? `${plural(off, 'year')} ${r.delta < 0 ? 'younger' : 'older'} than you are` : 'The same as your real age'}, give or take ${range}.`)}${scale}
-    ${card('body', 'What shapes it', '', `<div class="split">${picture}<div>${rows.map((p) => `<button class="reading tall" data-part="${p.key}" aria-pressed="${p === chosen}"><span class="soft">${p.name}</span><span class="value">${p.part ? p.show(p.part.value) : '–'}</span><span class="years"${p.part ? ` style="color:${yearsColor(p.part.years)}"` : ''}>${p.part ? yearsText(p.part.years) : 'No value yet'}</span></button>`).join('')}</div></div><p class="tell" aria-live="polite">${tell}</p>`)}
-    <p class="soft foot">${r.early ? `An early estimate from ${r.days} days. It settles after ${AGE_SETTLED}.` : 'From your last 30 days.'} It is based on large studies, not a medical result.</p>`;
+  return `${heading(`Your body is about ${age}`, `${off ? `${plural(off, 'year')} ${r.delta < 0 ? 'younger' : 'older'} than you are` : 'The same as your real age'}.`)}${scale}
+    ${card('body', 'Data', '', `<div class="split">${picture}<div>${rows.map((p) => `<button class="reading tall" data-part="${p.key}" aria-pressed="${p === chosen}"><span class="soft">${p.name}</span><span class="value">${p.part ? p.show(p.part.value) : '–'}</span><span class="years"${p.part ? ` style="color:${yearsColor(p.part.years)}"` : ''}>${p.part ? yearsText(p.part.years) : 'No value yet'}</span></button>`).join('')}</div></div><p class="tell" aria-live="polite">${tell}</p>`)}
+    <p class="soft foot">${r.early ? `An early estimate from ${r.days} days. It settles after ${AGE_SETTLED}.` : 'From your last 30 days.'}</p>`;
 }
 
 // MARK: Your score
@@ -522,6 +522,27 @@ function how(s) {
   return card('formula', 'How it works', '', folds('how', s.ui.how, rows));
 }
 
+/** What the formulas rest on: topic, then for each study its name, its number at PubMed and what it found. */
+const RESEARCH = [
+  ['stress', 'Stress and HRV', [['Kim 2018, Psychiatry Investigation', 29486547, 'A review of studies on stress. In most of them HRV changed under stress, usually because the calming part of the nervous system was less active.']]],
+  ['debt', 'Sleep debt', [['Van Dongen 2003, Sleep', 12683469, 'Short nights add up. After two weeks with 6 hours or less, attention was as poor as after up to two nights without sleep.']]],
+  ['fitness', 'Cardio fitness', [
+    ['Lang 2024, British Journal of Sports Medicine', 38599681, 'Each step in fitness (3.5 ml/kg/min) went with an 11 to 17% lower risk of dying. Body age uses 11%.'],
+    ['Kaminsky 2015, Mayo Clinic Proceedings', 26455884, 'Typical fitness by age and sex, measured on treadmills.']]],
+  ['pulse', 'Resting pulse', [
+    ['Zhang 2016, CMAJ', 26598376, '46 studies with 1.2 million people. Every 10 bpm more went with a 9% higher risk of dying.'],
+    ['Quer 2020, PLOS One', 32023264, 'The average resting pulse of 92,457 people with a wrist tracker was 65 bpm.']]],
+  ['steps', 'Steps', [['Paluch 2022, The Lancet Public Health', 35247352, '15 studies with 47,471 adults. Compared with 3,600 steps a day, the risk of dying was 40% lower at 5,800, 45% at 7,800 and 53% at 10,900.']]],
+  ['sleep', 'Sleep length', [['Yin 2017, Journal of the American Heart Association', 28889101, 'The risk of dying was lowest at about 7 hours. It was 6% higher for each hour less and 13% for each hour more.']]],
+  ['years', 'Risk in years', [
+    ['Spiegelhalter 2016, BMC Medical Informatics and Decision Making', 27496144, 'How a higher or lower risk becomes years of age. It says the risk of dying doubles about every 7 years.'],
+    ['Fedichev 2018, Frontiers in Genetics', 30405692, 'Says about every 8 years, which body age uses.']]],
+];
+
+const research = (s) => card('book', 'Research', '', `${folds('study', s.ui.study, RESEARCH.map(([id, title, studies]) => [id, title, studies.length > 1 ? `${studies.length} studies` : '1 study',
+  studies.map(([name, number, found]) => `<p><a href="https://pubmed.ncbi.nlm.nih.gov/${number}/" target="_blank" rel="noopener">${name}</a><br>${soft(found)}</p>`).join('')]))}
+  <p class="soft">The weights in the stress score and the 7.6 h of sleep you need are not from these studies. Your check-ins adjust the weights.</p>`);
+
 const secretField = () => `<label>Client secret<input id="secret" type="password"${secret() ? ' placeholder="Saved on this phone"' : ''} autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
 const secretHelp = 'Find it in your <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Google project</a>: open Stress tracker, tap Add secret and copy the new one. Treat it like a password. It is stored only on this phone and sent only to Google.';
 const clientField = (s, hint = '') => `<label>Google client ID<input id="client" autocomplete="off" autocapitalize="off" spellcheck="false"${hint} value="${esc(s.data.clientId)}"></label>`;
@@ -547,7 +568,7 @@ function scoreScreen(s) {
     standard: 'It uses a standard formula, which fits your check-ins best.',
     learning: 'It uses a standard formula for now. Your check-ins will tune it to how stress feels for you.',
   }[s.learned.status];
-  return `${heading('Your score', text)}${which(s)}${weights(s)}${how(s)}${s.demo ? '' : settings(s)}
+  return `${heading('Your score', text)}${which(s)}${weights(s)}${how(s)}${research(s)}${s.demo ? '' : settings(s)}
     <p class="soft foot">The score shows how worked up your body is, not why. Coffee, illness, heat and excitement raise it too. It is not medical advice.</p>`;
 }
 

@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format is based on
   standard score, can be switched off, and can be sent to the widget.
 - **Sleep debt** in the web tracker: on each day, as its own chart under Trends, and explained under
   "How it works". The score already used it, so no score changes.
+- **Research** on the score page of the web tracker: the 10 studies behind the formulas, what each
+  one found, and a link to it at PubMed.
 - The background of the web tracker follows the score of the open reading, from green when it is
   low to a soft red when it is high, without steps.
 - The day chart in the web tracker vibrates at each step while a finger slides along it, also on

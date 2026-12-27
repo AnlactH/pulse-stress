@@ -17,7 +17,7 @@ const load = () => {
 };
 const freshView = (picked = today()) => ({
   tab: 'today', picked, organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null,
-  weight: 'hrv', how: null, row: null, sheet: false, saved: null, // saved: time of the check-in just made
+  weight: 'hrv', how: null, study: null, row: null, sheet: false, saved: null, // saved: time of the check-in just made
 });
 let data = load();
 let demo = false;
@@ -292,6 +292,7 @@ const taps = {
   cell: choose('cell', (v) => [v.split(',')[0], Number(v.split(',')[1])]),
   weight: choose('weight'),
   how: toggle('how'),
+  study: toggle('study'),
   row: toggle('row'),
   adjust(value) { data.adjust = value === 'tuned'; compute(); save(); render(); },
   feel(value) {

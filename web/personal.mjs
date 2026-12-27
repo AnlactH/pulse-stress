@@ -123,7 +123,9 @@ export function learnMix(checkIns, results) {
 // Your real age, plus or minus the years that your habits and fitness are worth. In large
 // studies the risk of dying doubles about every 8 years of age. So a habit that raises
 // the risk by 9% counts as much as ln(1.09) / (ln(2) / 8) = 1 year. Zero means average for
-// your age and sex. Sources:
+// your age and sex. Sources, also listed on the score page (RESEARCH in screens.mjs):
+//   Doubling        About 8 years in most sources, 7 in Spiegelhalter 2016, who describes
+//                   how to turn a risk into years.
 //   Cardio fitness  11% lower risk per 3.5 ml/kg/min (Lang 2024, 20.9 million observations).
 //                   Typical values: FRIEND registry, treadmill (Kaminsky 2015).
 //   Resting pulse   9% higher risk per 10 bpm (Zhang 2016, 1.2 million people).
