@@ -386,6 +386,10 @@ check([['2002-12-27', 24], ['2002-12-28', 23], ['2002-01-01', 24], ['2004-02-29'
 const fields = (birthday, data = {}) => shows({ ...sample(), birthday, ...data }, { tab: 'score', row: 'about' });
 check(/id="age"[^>]*readonly/.test(fields('2002-03-04')) && fields('2002-03-04').includes('value="2002-03-04"') && !/id="age"[^>]*readonly/.test(fields('')) && !fields('').includes('undefined')
   && fields('').indexOf('id="birthday"') > fields('').indexOf('id="age"') && shows({ ...sample(), age: '' }, { tab: 'body' }).includes('id="body-birthday"'), 'The birthday is below the age, which it then decides');
+const inSample = shows(sample(), { tab: 'score', row: 'about' }, { demo: true });
+const ownPage = shows(sample(), { tab: 'score' });
+check(inSample.includes('id="birthday"') && !/data-row="(google|widget|data)"|data-do="wipe"/.test(inSample) && ['google', 'about', 'widget', 'data'].every((id) => ownPage.includes(`data-row="${id}"`))
+  && [ownPage, inSample].every((html) => html.indexOf('data-row="about"') < html.indexOf('data-how=')), 'Settings are above the explanations, and the sample has only those that leave the real data alone');
 const calm = glow(20);
 check(String(glow(35)) === String(calm) && calm[0].includes('#93ad62 100%') && glow(85)[0].includes('#b9655c 100%') && glow(100)[0] === glow(85)[0] && String(glow(null)) === String(glow(50)) && glow(50)[0].includes(' 0%'), 'The background goes from green over neutral to a soft red');
 const felt = (view) => mood(screen(rested, view));

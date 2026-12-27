@@ -215,7 +215,7 @@ const actions = {
     save();
     tell('Saved.');
   },
-  saveAbout() { if (takeAbout('')) tell('Saved.'); },
+  saveAbout() { if (takeAbout('')) tell(demo ? 'Changed in the sample.' : 'Saved.'); },
   profile() {
     const age = Number(document.getElementById('body-age').value);
     if (!(age >= 1 && age <= 110)) { tell('Please enter your age or your birthday first.'); return; }

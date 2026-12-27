@@ -584,11 +584,11 @@ function settings(s) {
       : `<p>Google asks you to sign in again every hour. Add your client secret once and this page renews the sign-in by itself.</p>${secretField()}<button class="main" data-do="stay">Stay signed in</button><p class="soft">${secretHelp}</p>`}
       ${clientField(s)}<button data-do="saveClient">Save client ID</button>`],
     ['about', 'Age and sex', s.data.age ? esc(s.data.age) : 'Not set', `${ageFields(s, '', 10)}${sexField(s, 'sex')}<button class="main" data-do="saveAbout">Save</button>
-      <p class="soft">Used to tell exercise from stress, and for your sleep debt and body age. It stays on this phone.</p>`],
+      <p class="soft">Used to tell exercise from stress, and for your sleep debt and body age. ${s.demo ? 'Here it only changes the sample.' : 'It stays on this phone.'}</p>`],
     ['widget', 'Widget', s.data.sentAt ? `Sent ${date(dayKey(s.data.sentAt), { month: 'short', day: 'numeric' })}` : '', `${s.learned.mix || s.data.sentAt ? `<p class="soft">The widget keeps the formula you last sent.</p><a class="button main" data-sent href="scriptable:///run/Stress%20Widget?mix=${encodeURIComponent(mix)}">Send my formula to the widget</a>` : ''}
       <a class="button" href="widget.html">Set up the Home Screen widget</a>${stays ? '<button data-do="copySecret">Copy client secret for the widget</button>' : ''}`],
     ['data', 'Your data', 'On this phone', '<p class="soft">Your readings go straight from Google to this phone and stay here.</p><button data-do="wipe">Delete everything on this phone</button>'],
-  ]));
+  ].filter(([id]) => !s.demo || id === 'about'))); // the other rows are about the real data
 }
 
 function scoreScreen(s) {
@@ -597,7 +597,7 @@ function scoreScreen(s) {
     standard: 'It uses a standard formula, which fits your check-ins best.',
     learning: 'It uses a standard formula for now. Your check-ins will tune it to how stress feels for you.',
   }[s.learned.status];
-  return `${heading('Your score', text)}${which(s)}${weights(s)}${how(s)}${research(s)}${s.demo ? '' : settings(s)}
+  return `${heading('Your score', text)}${which(s)}${weights(s)}${settings(s)}${how(s)}${research(s)}
     <p class="soft foot">The score shows how worked up your body is, not why. Coffee, illness, heat and excitement raise it too. It is not medical advice.</p>`;
 }
 
