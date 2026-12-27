@@ -39,6 +39,16 @@ const dot = ([x, y]) => `M${f1(x)} ${f1(y)}h0`;
 export const dots = (points, fill, size, opacity = 1) => (points.length
   ? `<path d="${typeof points === 'string' ? points : points.map(dot).join('')}" stroke="${fill}" stroke-width="${f1(size)}" stroke-linecap="round" fill="none"${opacity < 1 ? ` stroke-opacity="${opacity}"` : ''}/>` : '');
 
+const GLOW = { calm: ['#93ad62', '#43571f'], even: ['#b89a70', '#6b4720'], tense: ['#b9655c', '#69322d'] };
+/**
+ * The two colors of the background for a score: green when low, a red just as soft when high.
+ * They are full at the scores that count as low and high, and even out at 50.
+ */
+export function glow(score) {
+  const [end, share] = score > 50 ? [GLOW.tense, (score - 50) / 35] : [GLOW.calm, (50 - (score ?? 50)) / 15];
+  return GLOW.even.map((even, i) => `color-mix(in oklch, ${end[i]} ${Math.round(clamp(share, 0, 1) * 100)}%, ${even})`);
+}
+
 /** Columns of dots, one per score. Empty columns show a small dot on the ground. */
 export function matrix(scores, pitch, rows) {
   const ground = (rows - 0.5) * pitch;

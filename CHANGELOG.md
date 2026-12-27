@@ -16,6 +16,8 @@ All notable changes to this project are documented here. The format is based on
   standard score, can be switched off, and can be sent to the widget.
 - **Sleep debt** in the web tracker: on each day, as its own chart under Trends, and explained under
   "How it works". The score already used it, so no score changes.
+- The background of the web tracker follows the score of the open reading, from green when it is
+  low to a soft red when it is high, without steps.
 - The day chart in the web tracker vibrates at each step while a finger slides along it, also on
   iPhones (iOS 18 or later), and no longer redraws itself for every movement.
 - **Body age** in the web tracker: years above or below the real age, from cardio fitness, resting

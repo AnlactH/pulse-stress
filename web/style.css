@@ -3,19 +3,18 @@
   --ink: #fff; --soft: #beb5ab; --dim: #857b71; --even: #a3988d; --paper: #fdfaf5; --on-paper: #17110d;
   --low: #a8f04a; --usual: #d8cdc1; --raised: #ff9a3d; --high: #f2392b; --pick: #ffe53b;
   --card: rgba(24, 17, 12, .7); --well: #0d0805; --line: rgba(255, 255, 255, .09); --press: rgba(255, 255, 255, .12);
-  --glow: #b89a70; --glow-deep: #6b4720;
 }
 * { box-sizing: border-box; margin: 0; }
 html { background: #110b07; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+/* The background follows the score on the screen, see glow() in draw.mjs. Named as colors so that they fade. */
+@property --glow { syntax: '<color>'; inherits: false; initial-value: #b89a70; }
+@property --glow-deep { syntax: '<color>'; inherits: false; initial-value: #6b4720; }
 body {
+  --glow: #b89a70; --glow-deep: #6b4720; transition: --glow .7s ease, --glow-deep .7s ease;
   min-height: 100vh; min-height: 100dvh; color: var(--ink); font: 400 15px/1.4 -apple-system, system-ui, "Segoe UI", sans-serif; text-wrap: pretty;
   background: radial-gradient(75% 230px at 104% 150px, var(--glow), transparent), radial-gradient(75% 330px at 88% 58%, var(--glow-deep), transparent),
     radial-gradient(90% 240px at 60% 100%, var(--glow-deep), transparent), linear-gradient(#5b5753, #2b241f 190px, #110b07 440px);
 }
-/* The background follows the stress level. */
-[data-mood=low] { --glow: #93ad62; --glow-deep: #43571f; }
-[data-mood=raised] { --glow: #d3a068; --glow-deep: #99501c; }
-[data-mood=high] { --glow: #d07a52; --glow-deep: #94290f; }
 main { max-width: 480px; margin: 0 auto; padding: calc(14px + env(safe-area-inset-top)) 16px calc(104px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 h1 { font-size: 26px; font-weight: 400; line-height: 1.2; letter-spacing: -.01em; }
 h2 { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 400; color: #ddd5cc; }

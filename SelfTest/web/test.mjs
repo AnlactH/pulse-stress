@@ -279,6 +279,7 @@ check(![...saved.values()].join().match(/hush|R1|A1/), 'Deleting everything remo
 {
 const { demoData } = await import('../../web/demo.mjs');
 const { mood, page, pin, welcome } = await import('../../web/screens.mjs');
+const { glow } = await import('../../web/draw.mjs');
 const TODAY = dayKey(Date.now());
 const VIEW = { tab: 'today', organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null, weight: 'hrv', how: null, row: null, sheet: false, saved: null };
 const scored = new Map(); // scoring takes longer than drawing, so do it once for each data set
@@ -298,7 +299,7 @@ const wrong = [];
 /** Draws a screen and looks for holes in the text and open tags. */
 function shows(data, view, more) {
   const s = screen(data, view, more);
-  const html = page(s) + JSON.stringify(pin(s, 30)) + mood(s);
+  const html = page(s) + JSON.stringify(pin(s, 30)) + glow(mood(s));
   drawnScreens++;
   const at = html.search(/undefined|NaN|null|Infinity|\[object|°F/);
   const hole = at < 0 ? null : html.slice(Math.max(0, at - 30), at + 20);
@@ -360,6 +361,13 @@ for (const d of Object.values(awake.days)) d.sleeps = [];
 const missed = sample();
 missed.days[TODAY].sleeps = [];
 check(cards(tired)['Sleep debt'].includes('5+ h') && !cards(awake)['Sleep debt'] && cards(missed)['Sleep debt'].includes('No sleep reading') && plain(shows(rested)).includes('Sleep debt'), 'Sleep debt says when it is at its limit or has no reading');
+const calm = glow(20);
+check(String(glow(35)) === String(calm) && calm[0].includes('#93ad62 100%') && glow(85)[0].includes('#b9655c 100%') && glow(100)[0] === glow(85)[0] && String(glow(null)) === String(glow(50)) && glow(50)[0].includes(' 0%'), 'The background goes from green over neutral to a soft red');
+const felt = (view) => mood(screen(rested, view));
+const day = analyze(rested.days)[TODAY];
+const of = (signal) => day.night.components.find((c) => c.signal === signal).score;
+check(['hrv', 'rhr', 'sleep'].every((metric) => felt({ tab: 'trends', metric }) === of(metric)) && ['sleep', 'resp', 'hrv', 'temp'].every((organ) => felt({ organ }) === of(organ))
+  && felt({ organ: 'heart' }) === Math.max(of('hrv'), of('rhr')) && felt({ tab: 'trends', metric: 'hrv', pick: addDays(TODAY, -1) }) !== of('hrv') && felt({ tab: 'body' }) < 50 && mood(screen({ ...sample(), days: {} }, { organ: 'hrv' })) == null, 'The background follows the reading that is open');
 const spots = Array.from({ length: 72 }, (_, i) => pin(screen(sample()), i));
 check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > spots[i - 1].line && p.label >= spots[i - 1].label))), 'The marker on the day chart moves evenly and its label stays inside');
 

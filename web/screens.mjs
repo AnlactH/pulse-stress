@@ -585,8 +585,20 @@ const finish = () => (awaitingCode() ? `<section><h2>Finish signing in</h2>
   <label>Code<input id="code" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <button class="main" data-do="paste">Finish</button></section>` : '');
 
-/** The level that colours the background. */
-export const mood = (s) => { const score = s.results[s.ui.tab === 'today' ? s.ui.picked : latest(s)]?.score; return score == null ? 'usual' : levelOf(score); };
+/** The score that colors the background: of the reading that is open, otherwise of the day. 0 to 100, high is bad. */
+export function mood(s) {
+  const { tab, picked, organ, part, metric } = s.ui;
+  if (tab === 'body') {
+    const { status, delta, parts } = bodyAge(s.data.days, s.data);
+    // Three years younger is as green, seven years older as red as it gets.
+    return status === 'ready' ? clamp(50 + 5 * (parts.find((p) => p.key === part)?.years ?? delta), 0, 100) : null;
+  }
+  const key = tab === 'today' ? picked : tab === 'trends' ? across(s).at : latest(s);
+  const signal = tab === 'today' ? organ : tab === 'trends' && metric !== 'stress' ? metric : null;
+  if (!signal) return s.results[key]?.score ?? null;
+  const scores = (signal === 'heart' ? ['hrv', 'rhr'] : [signal]).map((k) => s.results[key]?.night.components.find((c) => c.signal === k)?.score ?? null);
+  return scores.some((v) => v != null) ? Math.max(...scores.filter((v) => v != null)) : null;
+}
 
 /** @param s {data, results, tuned, standard, learned, demo, busy, note, ui} */
 export function page(s) {

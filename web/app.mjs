@@ -3,6 +3,7 @@ import { api, finishSignIn, forgetToken, pasteCode, secret, setSecret, signIn, s
 import { sync } from './sync.mjs';
 import { learnMix } from './personal.mjs';
 import { demoData } from './demo.mjs';
+import { glow } from './draw.mjs';
 import { haptics } from './haptic.mjs';
 import { COLUMNS, columns, daysAgo, esc, mood, page, pin, welcome } from './screens.mjs';
 
@@ -58,7 +59,9 @@ function render({ keep = false } = {}) {
   const active = document.activeElement?.id;
   const s = state();
   const first = !demo && !data.syncedAt && !busy;
-  document.body.dataset.mood = first ? 'usual' : mood(s);
+  const [light, deep] = glow(first ? null : mood(s));
+  document.body.style.setProperty('--glow', light);
+  document.body.style.setProperty('--glow-deep', deep);
   app.innerHTML = first ? welcome(s) : page(s);
   for (const [id, value] of typed) { const field = document.getElementById(id); if (field) field.value = value; }
   if (keep && active) document.getElementById(active)?.focus({ preventScroll: true });
