@@ -348,10 +348,18 @@ const debts = (...hours) => Object.values(sleepBalance(nights(...hours))).map((b
 check(String(debts(6.6, 7.6, 9.6)) === '1,1,0' && String(debts(2, 2, 2)) === '3,5,5' && String(debts(6.6, 0, 6.6)) === '1,2' && Math.abs(sleepBalance(nights(5.6))['2026-01-01'].next - (456 + 0.3 * 120)) < 1e-9, 'Sleep debt grows with short nights, is paid back by long ones, and stops at 5 h');
 const rested = sample();
 Object.values(rested.days).forEach((d, i) => d.sleeps.forEach((n) => { n.asleep = i % 9 < 4 ? 400 : 510; }));
-const sleepText = plain(shows(rested, { tab: 'trends', metric: 'sleep' }));
 const owed = Object.values(sleepBalance(rested.days)).at(-1).debt;
-check(/Average sleep \d\.\d h/.test(sleepText) && sleepText.includes(`Sleep debt ${(owed / 60).toFixed(1)} h`) && !sleepText.includes('The band is'), 'The sleep chart gives the average and the sleep debt in plain words');
-check(plain(shows(rested)).includes('Sleep debt') && ['stress', 'hrv', 'rhr'].every((metric) => !plain(shows(rested, { tab: 'trends', metric })).includes('Sleep debt')), 'Sleep debt is on the day and only on the sleep chart');
+const cards = (data, view) => Object.fromEntries(shows(data, { tab: 'trends', ...view }).split('<section').map(plain).flatMap((t) => ['Day by day', 'Sleep debt'].filter((n) => t.includes(n)).map((n) => [n, t])));
+const [byDay, debtCard] = Object.values(cards(rested, { metric: 'sleep' }));
+check(/Average sleep \d\.\d h/.test(byDay) && !byDay.includes('The band is') && !byDay.includes('Sleep debt'), 'The sleep chart gives the average in plain words');
+check(debtCard.includes(`${(owed / 60).toFixed(1)} h`) && /Slept \d\.\d h\s*Needed \d\.\d h/.test(debtCard) && ['stress', 'hrv', 'rhr'].every((metric) => Object.keys(cards(rested, { metric })).join() === 'Day by day,Sleep debt'), 'Sleep debt has its own card below the day by day chart');
+const tired = sample();
+for (const d of Object.values(tired.days)) for (const n of d.sleeps) n.asleep = 300;
+const awake = sample();
+for (const d of Object.values(awake.days)) d.sleeps = [];
+const missed = sample();
+missed.days[TODAY].sleeps = [];
+check(cards(tired)['Sleep debt'].includes('5+ h') && !cards(awake)['Sleep debt'] && cards(missed)['Sleep debt'].includes('No sleep reading') && plain(shows(rested)).includes('Sleep debt'), 'Sleep debt says when it is at its limit or has no reading');
 const spots = Array.from({ length: 72 }, (_, i) => pin(screen(sample()), i));
 check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > spots[i - 1].line && p.label >= spots[i - 1].label))), 'The marker on the day chart moves evenly and its label stays inside');
 

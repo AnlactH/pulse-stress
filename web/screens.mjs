@@ -273,18 +273,27 @@ function todayScreen(s) {
 
 const METRICS = [['stress', 'Stress'], ['hrv', 'HRV'], ['rhr', 'Pulse'], ['sleep', 'Sleep']];
 
-/** Sleep debt as a small stack, three dots wide. Each dot is 10 minutes. */
-function debtDots(minutes, x, on) {
-  const at = (i) => [x + ((i % 3) - 1) * 3, 169 - Math.floor(i / 3) * 3];
-  const count = Math.round(minutes / 10);
-  return count ? dots(Array.from({ length: count }, (_, i) => at(i)), on ? 'var(--pick)' : 'var(--raised)', 2.2) : dots([0, 1, 2].map(at), 'var(--dim)', 1.6, 0.7);
+/** The days of a chart with a white column behind the chosen one. All charts on the page show the same day. */
+function across(s) {
+  const count = s.ui.range;
+  const keys = Array.from({ length: count }, (_, i) => addDays(today(), i - count + 1));
+  const at = keys.includes(s.ui.pick) ? s.ui.pick : keys.at(-1);
+  const width = 306 / count;
+  const middle = (keys.indexOf(at) + 0.5) * width;
+  const wide = Math.max(width, 16);
+  return {
+    count, keys, at, width, middle,
+    highlight: (y, height) => `<rect x="${f1(clamp(middle - wide / 2, 0, 306 - wide))}" y="${y}" width="${f1(wide)}" height="${height}" rx="8" fill="#fff" fill-opacity=".12"/>`,
+    label: (k, y) => {
+      const text = count === 14 ? date(k, { weekday: 'narrow' }) : daysAgo(k) % 5 === 0 ? date(k, { day: 'numeric' }) : '';
+      return text && `<text class="${k === at ? 'on' : ''}" x="${f1((keys.indexOf(k) + 0.5) * width)}" y="${y}" text-anchor="middle">${text}</text>`;
+    },
+  };
 }
 
 function dayByDay(s) {
-  const count = s.ui.range;
-  const keys = Array.from({ length: count }, (_, i) => addDays(today(), i - count + 1));
+  const { count, keys, at, width, middle, highlight, label } = across(s);
   const signal = NIGHT.find((n) => n.key === s.ui.metric);
-  const width = 306 / count;
   const values = keys.map((k) => (signal ? nightValue(s.data.days[k], signal.key) : s.results[k]?.score ?? null));
   const known = values.filter((v) => v != null);
   const usual = mean(known);
@@ -292,33 +301,46 @@ function dayByDay(s) {
   const reach = Math.max(...known.map((v) => Math.abs(v - usual)), 1.6 * swing);
   const y = (v) => f1(signal ? 87 - ((v - usual) / reach) * 40 : 131 - v * 0.86);
   const band = signal && known.length >= 5;
-  const at = keys.includes(s.ui.pick) ? s.ui.pick : keys.at(-1);
-  const balance = signal?.key === 'sleep' ? sleepBalance(s.data.days) : null;
-  const extra = balance ? 38 : 0; // room for the sleep debt below the dots
-  const [middle, wide] = [(keys.indexOf(at) + 0.5) * width, Math.max(width, 16)];
-  const highlight = `<rect x="${f1(clamp(middle - wide / 2, 0, 306 - wide))}" y="40" width="${f1(wide)}" height="${114 + extra}" rx="8" fill="#fff" fill-opacity=".12"/>`;
   const marks = keys.map((k, i) => {
     const v = values[i];
     const on = k === at;
     const x = f1((i + 0.5) * width);
     const score = signal ? s.results[k]?.night.components.find((c) => c.signal === signal.key)?.score ?? 50 : v;
-    const label = count === 14 ? date(k, { weekday: 'narrow' }) : daysAgo(k) % 5 === 0 ? date(k, { day: 'numeric' }) : '';
     return `<line x1="${x}" x2="${x}" y1="42" y2="132" stroke="#fff" stroke-opacity="${on ? 1 : 0.2}" stroke-width="${on ? 1.4 : 1}" stroke-dasharray="3 3"/>
       ${v == null ? '' : `<circle cx="${x}" cy="${y(v)}" r="${on ? 6 : count > 14 ? 3.8 : 5}" fill="${on ? 'var(--pick)' : isUsual(score) ? 'var(--even)' : color(score)}"/>`}
-      ${balance ? debtDots(balance[k]?.debt ?? 0, (i + 0.5) * width, on) : ''}
-      ${label ? `<text class="${on ? 'on' : ''}" x="${x}" y="${151 + extra}" text-anchor="middle">${label}</text>` : ''}
-      <rect class="hit" data-pick="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${v == null ? 'no reading' : signal ? v.toFixed(signal.digits) + signal.unit : Math.round(v)}${balance?.[k] ? `, sleep debt ${debtHours(balance[k].debt)} h` : ''}" x="${f1(i * width)}" y="40" width="${f1(width)}" height="${114 + extra}"/>`;
+      ${label(k, 151)}
+      <rect class="hit" data-pick="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${v == null ? 'no reading' : signal ? v.toFixed(signal.digits) + signal.unit : Math.round(v)}" x="${f1(i * width)}" y="40" width="${f1(width)}" height="114"/>`;
   }).join('');
   const shown = values[keys.indexOf(at)];
   const name = METRICS.find(([k]) => k === s.ui.metric)[1];
   const title = shown == null ? 'No reading' : signal ? `${name} ${shown.toFixed(signal.digits)}${signal.unit}` : `Stress ${Math.round(shown)}`;
   const average = known.length ? `Average ${name === 'HRV' ? name : name.toLowerCase()} ${usual.toFixed(signal?.digits ?? 0)}${signal?.unit ?? ''}` : 'No readings yet';
-  const under = !signal ? 'The line is your normal, 50' : balance?.[at] ? `${average}<br><span class="key"><i class="spot debt"></i>Sleep debt ${debtHours(balance[at].debt)} h</span>` : average;
   return card('dots', 'Day by day', '', `${pill('metric', 'What to show', METRICS.map(([k, label]) => [k, label, s.ui.metric === k]))}
-    <svg viewBox="0 0 306 ${154 + extra}" role="group" aria-label="${name} by day">${highlight}${signal
+    <svg viewBox="0 0 306 154" role="group" aria-label="${name} by day">${highlight(40, 114)}${signal
     ? band ? `<rect x="0" y="${y(usual + 0.56 * swing)}" width="306" height="${f1((1.12 * swing * 40) / reach)}" rx="6" fill="#fff" fill-opacity=".1"/>` : ''
     : `<line x1="0" x2="306" y1="${y(50)}" y2="${y(50)}" stroke="var(--soft)"/>`}${marks}${tip(middle, 116, 306, title, dayName(at, { weekday: 'short', month: 'short', day: 'numeric' }))}</svg>
-    <div class="line"><span class="soft">${under}</span><button class="small" data-do="openDay">Open day ${icon('right')}</button></div>`);
+    <div class="line"><span class="soft">${signal ? average : 'The line is your normal, 50'}</span><button class="small" data-do="openDay">Open day ${icon('right')}</button></div>`);
+}
+
+/** Sleep debt after each night as columns of dots. A row is 20 minutes, so that 15 rows are the most it counts. */
+function debtByDay(s) {
+  const nights = sleepBalance(s.data.days);
+  if (!Object.keys(nights).length) return '';
+  const { count, keys, at, width, highlight, label } = across(s);
+  const wide = count === 14 ? 4 : 2;
+  const [ground, left, chosen] = [[], [], []];
+  keys.forEach((k, i) => {
+    if (!nights[k]) return;
+    const rows = Math.round(nights[k].debt / 20);
+    const into = !rows ? ground : k === at ? chosen : left;
+    for (let c = 0; c < wide; c++) for (let r = 0; r < Math.max(rows, 1); r++) into.push([(i + 0.5) * width + (c - (wide - 1) / 2) * 4.25, 70 - r * 4.25]);
+  });
+  const night = nights[at];
+  const hit = (k, i) => `<rect class="hit" data-debt="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${nights[k] ? `sleep debt ${debtHours(nights[k].debt)} h` : 'no reading'}" x="${f1(i * width)}" y="0" width="${f1(width)}" height="95"/>`;
+  return card('bed', 'Sleep debt', `<span class="when">${dayName(at, { weekday: 'short', month: 'short', day: 'numeric' })}</span>`, `
+    <div class="line end"><span><span class="big">${night ? debtHours(night.debt) : '–'}</span><span class="of"> h</span></span><span class="soft right">${night ? `Slept ${nightValue(s.data.days[at], 'sleep').toFixed(1)} h<br>Needed ${inHours(night.need)}` : 'No sleep reading'}</span></div>
+    <svg viewBox="0 0 306 95" role="group" aria-label="Sleep debt by day">${highlight(0, 95)}${dots(ground, 'var(--dim)', 1.7, 0.7)}${dots(left, 'var(--raised)', 3)}${dots(chosen, 'var(--pick)', 3)}${keys.map((k, i) => label(k, 89) + hit(k, i)).join('')}</svg>
+    <p class="soft">Short nights add to it, longer nights pay it back.</p>`);
 }
 
 function hours(s) {
@@ -348,7 +370,7 @@ function trendsScreen(s) {
   const text = scores.length ? `Your stress averaged ${Math.round(average)} over ${plural(scores.length, 'day')}, ${VERDICT[levelOf(average)]}.` : 'Your first score comes after 5 days. Readings show right away.';
   return `${heading('Trends', text)}${pill('range', 'Time range', [14, 30].map((d) => [d, `${d} days`, s.ui.range === d]))}
     ${scores.length ? `<section class="three">${[['Calm days', n((l) => l === 'low'), 'low'], ['Normal days', n((l) => l === 'usual'), 'ink'], ['Stressed days', n((l) => l === 'raised' || l === 'high'), 'raised']].map(([label, value, tint]) => `<div><span class="mid" style="color:var(--${tint})">${value}</span><br><span class="soft">${label}</span></div>`).join('')}</section>` : ''}
-    ${dayByDay(s)}${hours(s)}`;
+    ${dayByDay(s)}${debtByDay(s)}${hours(s)}`;
 }
 
 // MARK: Body age

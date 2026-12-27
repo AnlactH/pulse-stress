@@ -285,6 +285,7 @@ const taps = {
   metric: choose('metric'),
   range: choose('range', Number),
   pick: choose('pick'),
+  debt: choose('pick'), // the same day, tapped on the sleep debt
   cell: choose('cell', (v) => [v.split(',')[0], Number(v.split(',')[1])]),
   weight: choose('weight'),
   how: toggle('how'),

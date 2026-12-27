@@ -14,7 +14,7 @@ All notable changes to this project are documented here. The format is based on
 - **Personal stress score** in the web tracker: learns from the 1–5 check-ins how much each body
   signal should count. Only used when it predicts check-ins on unseen days better than the
   standard score, can be switched off, and can be sent to the widget.
-- **Sleep debt** in the web tracker: on each day, below the sleep chart, and explained under
+- **Sleep debt** in the web tracker: on each day, as its own chart under Trends, and explained under
   "How it works". The score already used it, so no score changes.
 - The day chart in the web tracker vibrates at each step while a finger slides along it, also on
   iPhones (iOS 18 or later), and no longer redraws itself for every movement.
