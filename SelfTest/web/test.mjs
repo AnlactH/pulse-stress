@@ -446,6 +446,11 @@ check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > 
   delete globalThis.HTMLInputElement;
 }
 const css = readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8');
+const invisible = /className = '(.+?)'/.exec(readFileSync(new URL('../../web/haptic.mjs', import.meta.url), 'utf8'))[1];
+const drawn = readFileSync(new URL('../../web/screens.mjs', import.meta.url), 'utf8');
+check(css.includes(`\n.${invisible} { position: absolute;`) && !new RegExp(`class="[^"]*\\b${invisible}\\b`).test(drawn), 'The invisible vibration switch shares its style with nothing on the screens');
+const rules = [...css.matchAll(/^(\.[a-z][\w-]*) \{/gm)].map((m) => m[1]);
+check(new Set(rules).size === rules.length, 'No style is given twice under the same name');
 check(css.includes('#app :focus { outline: none; }') && css.includes('-webkit-tap-highlight-color: transparent'), 'A tapped chart gets no colored frame from the browser');
 const worse = [['hrv', 0.8], ['rhr', 1.1], ['resp', 1.1], ['temp', 1.05]].every(([signal, factor]) => {
   const [a, b] = [sample(), sample()];

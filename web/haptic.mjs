@@ -14,7 +14,7 @@ export function haptics(host) {
   input.setAttribute('switch', '');
   input.setAttribute('aria-hidden', 'true');
   input.tabIndex = -1;
-  input.className = 'feel';
+  input.className = 'ticker';
   host.append(input);
 
   let landed = 0;
