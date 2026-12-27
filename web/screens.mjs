@@ -1,6 +1,6 @@
 // The four screens and what surrounds them. Everything here only turns the state into
 // HTML, so it can be tested without a browser. Taps are handled in app.mjs.
-import { SIGNALS, addDays, agreement, dayKey, dayStart, levelOf, mean, measuredAt, nightReading, nightValue, percentile, sd } from './engine.mjs';
+import { SIGNALS, addDays, agreement, dayKey, dayStart, levelOf, mean, measuredAt, nightReading, nightValue, percentile, sd, sleepBalance } from './engine.mjs';
 import { awaitingCode, redirectURI, secret, staysSignedIn } from './health.mjs';
 import { AGE_DAYS, AGE_SETTLED, NEED, bodyAge } from './personal.mjs';
 import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, tip } from './draw.mjs';
@@ -181,6 +181,16 @@ function pulse(s) {
   return `<section class="slim"><h2><span class="badge">${icon('heart')}</span><span>Pulse<br><small class="soft">${now ? `While still, ${clock(rest.at(-1).start)}` : 'Typical while still'}</small></span></h2><span class="mid">${Math.round(bpm)}<small class="soft"> bpm</small></span></section>`;
 }
 
+const inHours = (minutes) => `${(minutes / 60).toFixed(1)} h`;
+/** The debt stops counting at 5 hours, so the real one may be larger. */
+const debtHours = (minutes) => (minutes >= 300 ? '5+' : (minutes / 60).toFixed(1));
+
+function sleepDebt(s) {
+  const night = sleepBalance(s.data.days)[s.ui.picked];
+  if (!night) return '';
+  return `<section class="slim"><h2><span class="badge">${icon('bed')}</span><span>Sleep debt<br><small class="soft">${s.ui.picked === today() ? `You need ${inHours(night.next)} tonight` : 'After this night'}</small></span></h2><span class="mid">${night.debt < 3 ? 'None' : `${debtHours(night.debt)}<small class="soft"> h</small>`}</span></section>`;
+}
+
 const ROW = 52;
 /** What to tap on the body: value, x, y, radius x, radius y. */
 const NIGHT_HITS = [['temp', 0, 64, 17, 42], ['temp', -27, 64, 8, 32], ['temp', 27, 64, 8, 32], ['sleep', 0, 9, 10, 13], ['resp', 0, 45, 14.5, 13], ['heart', 2.4, 50, 7.5, 9]];
@@ -235,7 +245,7 @@ function tellNight(s, all) {
   if (r.value == null) return soft(`No ${n.name === 'HRV' ? 'HRV' : n.name.toLowerCase()} reading for this night.`);
   if (r.score == null) return soft('After 5 nights, this is compared with your usual.');
   const tinted = (text) => `<span${isUsual(r.score) ? '' : ` style="color:${color(r.score)}"`}>${text}</span>`;
-  if (n.key === 'sleep') return `${tinted(`You got ${Math.round(r.part.value)}% of the sleep you needed.`)} ${soft(`Your usual is ${Math.round(r.part.typical)}%. Earlier short nights raise what you need.`)}`;
+  if (n.key === 'sleep') return `${tinted(`You got ${Math.round(r.part.value)}% of the ${inHours(sleepBalance(s.data.days)[s.ui.picked].need)} you needed.`)} ${soft(`Your usual is ${Math.round(r.part.typical)}%. Sleep debt raises what you need.`)}`;
   const off = away(n, r);
   return off ? `${tinted(`${off} ${r.usual.toFixed(n.digits)}${n.unit}.`)} ${soft(isBad(r.score) ? n.high : n.low)}` : `${n.name} is in your usual range, around ${r.usual.toFixed(n.digits)}${n.unit}.`;
 }
@@ -250,12 +260,19 @@ function todayScreen(s) {
   const title = loading ? 'Loading your Fitbit data' : day?.score != null ? `Stress ${key === today() ? 'is' : 'was'} ${VERDICT[levelOf(day.score)]}` : day?.daytime.status === 'calibrating' && key === today() ? 'Learning your normal' : 'No score yet';
   const round = (attributes, name, label, off) => `<button class="round" ${attributes} aria-label="${label}"${off ? ' disabled' : ''}>${icon(name)}</button>`;
   return `<div class="top">${status}<span class="buttons">${s.demo ? '' : round('data-do="sync"', 'sync', 'Sync', s.busy)}${round('data-go="-1"', 'left', 'Previous day', key <= oldest)}${round('data-go="1"', 'right', 'Next day', key >= today())}</span></div>
-    ${heading(title, loading ? 'The first time takes about a minute. Please keep this page open.' : summary(s, key))}${s.demo ? '' : finish()}${loading ? '' : scoreCard(s)}${dayChart(s)}${pulse(s)}${lastNight(s)}`;
+    ${heading(title, loading ? 'The first time takes about a minute. Please keep this page open.' : summary(s, key))}${s.demo ? '' : finish()}${loading ? '' : scoreCard(s)}${dayChart(s)}${pulse(s)}${lastNight(s)}${sleepDebt(s)}`;
 }
 
 // MARK: Trends
 
 const METRICS = [['stress', 'Stress'], ['hrv', 'HRV'], ['rhr', 'Pulse'], ['sleep', 'Sleep']];
+
+/** Sleep debt as a small stack, three dots wide. Each dot is 10 minutes. */
+function debtDots(minutes, x, on) {
+  const at = (i) => [x + ((i % 3) - 1) * 3, 169 - Math.floor(i / 3) * 3];
+  const count = Math.round(minutes / 10);
+  return count ? dots(Array.from({ length: count }, (_, i) => at(i)), on ? 'var(--pick)' : 'var(--raised)', 2.2) : dots([0, 1, 2].map(at), 'var(--dim)', 1.6, 0.7);
+}
 
 function dayByDay(s) {
   const count = s.ui.range;
@@ -270,6 +287,10 @@ function dayByDay(s) {
   const y = (v) => f1(signal ? 87 - ((v - usual) / reach) * 40 : 131 - v * 0.86);
   const band = signal && known.length >= 5;
   const at = keys.includes(s.ui.pick) ? s.ui.pick : keys.at(-1);
+  const balance = signal?.key === 'sleep' ? sleepBalance(s.data.days) : null;
+  const extra = balance ? 38 : 0; // room for the sleep debt below the dots
+  const [middle, wide] = [(keys.indexOf(at) + 0.5) * width, Math.max(width, 16)];
+  const highlight = `<rect x="${f1(clamp(middle - wide / 2, 0, 306 - wide))}" y="40" width="${f1(wide)}" height="${114 + extra}" rx="8" fill="#fff" fill-opacity=".12"/>`;
   const marks = keys.map((k, i) => {
     const v = values[i];
     const on = k === at;
@@ -278,17 +299,19 @@ function dayByDay(s) {
     const label = count === 14 ? date(k, { weekday: 'narrow' }) : daysAgo(k) % 5 === 0 ? date(k, { day: 'numeric' }) : '';
     return `<line x1="${x}" x2="${x}" y1="42" y2="132" stroke="#fff" stroke-opacity="${on ? 1 : 0.2}" stroke-width="${on ? 1.4 : 1}" stroke-dasharray="3 3"/>
       ${v == null ? '' : `<circle cx="${x}" cy="${y(v)}" r="${on ? 6 : count > 14 ? 3.8 : 5}" fill="${on ? 'var(--pick)' : isUsual(score) ? 'var(--even)' : color(score)}"/>`}
-      ${label ? `<text x="${x}" y="151" text-anchor="middle">${label}</text>` : ''}
-      <rect class="hit" data-pick="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${v == null ? 'no reading' : signal ? v.toFixed(signal.digits) + signal.unit : Math.round(v)}" x="${f1(i * width)}" y="40" width="${f1(width)}" height="114"/>`;
+      ${balance ? debtDots(balance[k]?.debt ?? 0, (i + 0.5) * width, on) : ''}
+      ${label ? `<text class="${on ? 'on' : ''}" x="${x}" y="${151 + extra}" text-anchor="middle">${label}</text>` : ''}
+      <rect class="hit" data-pick="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${v == null ? 'no reading' : signal ? v.toFixed(signal.digits) + signal.unit : Math.round(v)}${balance?.[k] ? `, sleep debt ${debtHours(balance[k].debt)} h` : ''}" x="${f1(i * width)}" y="40" width="${f1(width)}" height="${114 + extra}"/>`;
   }).join('');
   const shown = values[keys.indexOf(at)];
   const name = METRICS.find(([k]) => k === s.ui.metric)[1];
   const title = shown == null ? 'No reading' : signal ? `${name} ${shown.toFixed(signal.digits)}${signal.unit}` : `Stress ${Math.round(shown)}`;
-  const under = !signal ? 'The line is your normal, 50' : band ? `The band is your usual, around ${usual.toFixed(signal.digits)}${signal.unit}` : 'Your usual shows after 5 nights';
+  const average = known.length ? `Average ${name === 'HRV' ? name : name.toLowerCase()} ${usual.toFixed(signal?.digits ?? 0)}${signal?.unit ?? ''}` : 'No readings yet';
+  const under = !signal ? 'The line is your normal, 50' : balance?.[at] ? `${average}<br><span class="key"><i class="spot debt"></i>Sleep debt ${debtHours(balance[at].debt)} h</span>` : average;
   return card('dots', 'Day by day', '', `${pill('metric', 'What to show', METRICS.map(([k, label]) => [k, label, s.ui.metric === k]))}
-    <svg viewBox="0 0 306 154" role="group" aria-label="${name} by day">${signal
+    <svg viewBox="0 0 306 ${154 + extra}" role="group" aria-label="${name} by day">${highlight}${signal
     ? band ? `<rect x="0" y="${y(usual + 0.56 * swing)}" width="306" height="${f1((1.12 * swing * 40) / reach)}" rx="6" fill="#fff" fill-opacity=".1"/>` : ''
-    : `<line x1="0" x2="306" y1="${y(50)}" y2="${y(50)}" stroke="var(--soft)"/>`}${marks}${tip((keys.indexOf(at) + 0.5) * width, 116, 306, title, dayName(at, { weekday: 'short', month: 'short', day: 'numeric' }))}</svg>
+    : `<line x1="0" x2="306" y1="${y(50)}" y2="${y(50)}" stroke="var(--soft)"/>`}${marks}${tip(middle, 116, 306, title, dayName(at, { weekday: 'short', month: 'short', day: 'numeric' }))}</svg>
     <div class="line"><span class="soft">${under}</span><button class="small" data-do="openDay">Open day ${icon('right')}</button></div>`);
 }
 
@@ -454,6 +477,7 @@ function how(s) {
   const nightNames = { hrv: 'HRV', rhr: 'resting pulse', sleep: 'sleep', resp: 'breathing', temp: 'skin' };
   const { status, have, before: was, after } = s.learned;
   const r = bodyAge(s.data.days, s.data);
+  const debt = Object.values(sleepBalance(s.data.days)).at(-1)?.debt;
   const signed = (v) => `${v < 0 ? '−' : '+'} ${Math.abs(v).toFixed(1)}`;
   const age = r.status === 'ready' ? shownAge(s, r).age : null;
   const rows = [
@@ -461,7 +485,8 @@ function how(s) {
       `Under 35 is calm, 35 to 64 normal, 65 to 84 raised, 85 and up high.${score != null && sum == null ? ' While one of the two is missing, the other counts alone.' : ''}`],
     ['reading', 'Each reading', '0 to 100', 'distance = (today − usual) ÷ usual swing<br>score = 100 ÷ (1 + e<sup>−1.1 × distance</sup>)', 'Your usual scores 50. One normal swing worse scores 75, two score 90. For HRV and sleep, lower is worse. Nights compare with your last 30, days with your last 14.'],
     ['day', 'Day score', right(daytime), 'pulse − your usual at that time', 'Measured every 15 minutes while you are awake and still. Walking, workouts and naps are left out.'],
-    ['night', 'Night score', right(night), Object.entries(percents(mix.signals)).map(([k, v]) => `${v}% ${nightNames[k]}`).join(' + '), 'Low HRV, short sleep, a high pulse, fast breathing and warm skin raise it. Sleep need is 7&nbsp;h&nbsp;36&nbsp;min plus part of any sleep debt.'],
+    ['night', 'Night score', right(night), Object.entries(percents(mix.signals)).map(([k, v]) => `${v}% ${nightNames[k]}`).join(' + '), 'Low HRV, short sleep, a high pulse, fast breathing and warm skin raise it. Sleep counts as the share you got of what you needed.'],
+    ['debt', 'Sleep debt', debt == null ? '–' : `${debtHours(debt)} h`, 'debt = earlier debt + 7.6 h − sleep', 'It stays between 0 and 5 h, and one night adds 3 h at most. Longer nights pay it back. You need 7.6 h plus 30% of the debt.'],
     ['tuning', 'Tuning', status === 'learning' ? `${have.checkIns} of ${NEED.checkIns}` : tuned ? 'On' : 'Off', 'new weight = standard + what check-ins show',
       `Readings that follow how you feel count more (Bayesian ridge regression). It needs ${NEED.checkIns} check-ins over ${NEED.days} days, and is only used if it beats the standard on days it has not seen.${status === 'personal' ? ` Of two moments, it picked the more stressful one ${percent(after)} of the time, the standard ${percent(was)}.` : ''}`],
     ['age', 'Body age', age == null ? '–' : `About ${age}`, `years = 8 × log₂(risk)${age == null ? '' : `<br>${s.data.age} ${r.parts.filter((p) => !none(p.years)).map((p) => `${signed(p.years)} ${p.key}`).join(' ')}`}`, `The risk of dying doubles about every 8 years of age, so large studies let habits be turned into years. ${r.parts?.some((p) => p.key === 'fitness') === false ? 'Steps count half, because active people also have a lower pulse.' : 'Pulse and steps count half, because they overlap with fitness.'}`],

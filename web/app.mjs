@@ -259,6 +259,9 @@ function tap(event) {
   if (name !== 'do') [...app.querySelectorAll(`[data-${name}]`)].find((x) => x.dataset[name] === value && x.tabIndex >= 0)?.focus({ preventScroll: true });
 }
 app.addEventListener('click', tap);
+// The frame around the current control only helps with a keyboard, so a tap takes it away.
+addEventListener('keydown', (event) => { if (event.key === 'Tab' || event.key.startsWith('Arrow')) document.body.dataset.keys = ''; }, true);
+addEventListener('pointerdown', () => { delete document.body.dataset.keys; }, true);
 app.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && ui.sheet) actions.sheet();
   else if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('rect[tabindex]')) { event.preventDefault(); tap(event); }

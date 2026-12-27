@@ -147,20 +147,26 @@ export function restWindows(day, nextDay, heart, steps, maxHR) {
     }));
 }
 
-/** Sleep as a percentage of need (7 h 36 min plus part of the sleep debt). */
-export function sleepPerformance(days) {
-  const keys = Object.keys(days).sort();
+/**
+ * Sleep need and sleep debt, in minutes, for each night with sleep. The need is 7 h 36 min
+ * plus 30% of the debt from before. `next` is the need after this night.
+ * @returns day key -> {need, share, debt, next}, share in percent
+ */
+export function sleepBalance(days) {
+  const needWith = (debt) => Math.min(456 + debt * 0.3, 606);
   const result = {};
   let debt = 0;
-  for (const key of keys) {
+  for (const key of Object.keys(days).sort()) {
     const slept = (days[key].sleeps ?? []).reduce((a, s) => a + s.asleep, 0);
     if (slept <= 0) continue;
-    const need = Math.min(456 + debt * 0.3, 606);
-    result[key] = Math.min(100, (slept / need) * 100);
+    const need = needWith(debt);
     debt = Math.min(Math.max(debt + Math.min(456 - slept, 180), 0), 300);
+    result[key] = { need, share: Math.min(100, (slept / need) * 100), debt, next: needWith(debt) };
   }
   return result;
 }
+/** Sleep as a percentage of need. */
+export const sleepPerformance = (days) => Object.fromEntries(Object.entries(sleepBalance(days)).map(([key, s]) => [key, s.share]));
 
 // MARK: Analysis
 

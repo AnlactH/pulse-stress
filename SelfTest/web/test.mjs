@@ -1,6 +1,7 @@
 // Same scenarios as the "Stress engine" section of the Swift self-tests, plus
 // a sync against a fake Google Health API. Run: node SelfTest/web/test.mjs
-import { addDays, agreement, analyze, dayKey, dayStart, heartMinutes, levelOf, measuredAt, restWindows } from '../../web/engine.mjs';
+import { readFileSync } from 'node:fs';
+import { addDays, agreement, analyze, dayKey, dayStart, heartMinutes, levelOf, measuredAt, restWindows, sleepBalance } from '../../web/engine.mjs';
 import { AGE_DAYS, NEED, bodyAge, learnMix, typicalFitness } from '../../web/personal.mjs';
 import { fakeHealth } from './fake-health.mjs';
 
@@ -342,6 +343,17 @@ const unfit = sample();
 for (const d of Object.values(unfit.days)) delete d.vo2;
 const ageText = (d) => plain(shows(d, { tab: 'score', how: 'age' }));
 check(ageText(sample()).includes('Pulse and steps count half') && !ageText(unfit).includes('Pulse and steps count half') && ageText(unfit).includes('Steps count half'), 'Body age explains how much the pulse counts, with and without cardio fitness');
+const nights = (...hours) => Object.fromEntries(hours.map((h, i) => [`2026-01-0${i + 1}`, { sleeps: h ? [{ start: 0, end: 1, asleep: h * 60, main: true }] : [] }]));
+const debts = (...hours) => Object.values(sleepBalance(nights(...hours))).map((b) => +(b.debt / 60).toFixed(2));
+check(String(debts(6.6, 7.6, 9.6)) === '1,1,0' && String(debts(2, 2, 2)) === '3,5,5' && String(debts(6.6, 0, 6.6)) === '1,2' && Math.abs(sleepBalance(nights(5.6))['2026-01-01'].next - (456 + 0.3 * 120)) < 1e-9, 'Sleep debt grows with short nights, is paid back by long ones, and stops at 5 h');
+const rested = sample();
+Object.values(rested.days).forEach((d, i) => d.sleeps.forEach((n) => { n.asleep = i % 9 < 4 ? 400 : 510; }));
+const sleepText = plain(shows(rested, { tab: 'trends', metric: 'sleep' }));
+const owed = Object.values(sleepBalance(rested.days)).at(-1).debt;
+check(/Average sleep \d\.\d h/.test(sleepText) && sleepText.includes(`Sleep debt ${(owed / 60).toFixed(1)} h`) && !sleepText.includes('The band is'), 'The sleep chart gives the average and the sleep debt in plain words');
+check(plain(shows(rested)).includes('Sleep debt') && ['stress', 'hrv', 'rhr'].every((metric) => !plain(shows(rested, { tab: 'trends', metric })).includes('Sleep debt')), 'Sleep debt is on the day and only on the sleep chart');
+const css = readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8');
+check(css.includes('#app :focus { outline: none; }') && css.includes('-webkit-tap-highlight-color: transparent'), 'A tapped chart gets no colored frame from the browser');
 const worse = [['hrv', 0.8], ['rhr', 1.1], ['resp', 1.1], ['temp', 1.05]].every(([signal, factor]) => {
   const [a, b] = [sample(), sample()];
   b.days[TODAY][signal] *= factor;

@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format is based on
 - **Personal stress score** in the web tracker: learns from the 1–5 check-ins how much each body
   signal should count. Only used when it predicts check-ins on unseen days better than the
   standard score, can be switched off, and can be sent to the widget.
+- **Sleep debt** in the web tracker: on each day, below the sleep chart, and explained under
+  "How it works". The score already used it, so no score changes.
 - **Body age** in the web tracker: years above or below the real age, from cardio fitness, resting
   heart rate, steps and sleep. Method and sources in `web/personal.mjs`.
 - `widget/`: a Home Screen and Lock Screen stress widget for the free app Scriptable. Setup

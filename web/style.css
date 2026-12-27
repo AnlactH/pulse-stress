@@ -6,7 +6,7 @@
   --glow: #b89a70; --glow-deep: #6b4720;
 }
 * { box-sizing: border-box; margin: 0; }
-html { background: #110b07; -webkit-text-size-adjust: 100%; }
+html { background: #110b07; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
 body {
   min-height: 100vh; min-height: 100dvh; color: var(--ink); font: 400 15px/1.4 -apple-system, system-ui, "Segoe UI", sans-serif; text-wrap: pretty;
   background: radial-gradient(75% 230px at 104% 150px, var(--glow), transparent), radial-gradient(75% 330px at 88% 58%, var(--glow-deep), transparent),
@@ -44,6 +44,7 @@ small { font-size: 12px; }
 .three { grid-template-columns: repeat(3, minmax(0, 1fr)); text-align: center; }
 .key { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .spot { width: 7px; height: 7px; border-radius: 50%; background: var(--pick); }
+.spot.debt { background: var(--raised); }
 .steps { display: flex; gap: 5px; }
 .steps i { flex: 1; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, .16); }
 .steps i.done { background: var(--pick); }
@@ -55,12 +56,16 @@ small { font-size: 12px; }
 button, input, select { font: inherit; }
 button, .button {
   min-height: 46px; border: 0; border-radius: 23px; background: var(--press); color: var(--ink); padding: 0 18px; cursor: pointer;
-  display: grid; place-items: center; text-align: center; text-decoration: none; -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none;
+  display: grid; place-items: center; text-align: center; text-decoration: none; -webkit-user-select: none; user-select: none;
 }
 button.main, .button.main { background: var(--paper); color: var(--on-paper); font-weight: 500; }
 button.small { flex: none; display: flex; align-items: center; gap: 4px; min-height: 36px; border-radius: 18px; padding: 0 14px; font-size: 14px; white-space: nowrap; }
 button:disabled { opacity: .35; cursor: default; }
-:focus-visible { outline: 2px solid var(--pick); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* After a tap, browsers draw their own frame around parts of a chart, blue on iPhones. Only a keyboard needs one. */
+#app :focus { outline: none; }
+[data-keys] #app :focus { outline: 2px solid var(--ink); outline-offset: 2px; }
+input:focus, select:focus { border-color: rgba(255, 255, 255, .45); }
 input, select { width: 100%; min-height: 46px; border: 1px solid var(--line); border-radius: 14px; background: var(--well); color: var(--ink); padding: 0 14px; font-size: 16px; }
 label { display: grid; gap: 6px; font-size: 13px; color: var(--soft); }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; padding: 0 0 4px 6px; color: #d2cac1; }
@@ -119,13 +124,13 @@ label { display: grid; gap: 6px; font-size: 13px; color: var(--soft); }
 .formula sup { font-size: 11px; line-height: 0; }
 
 /* Charts */
-svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg { display: block; width: 100%; height: auto; overflow: visible; -webkit-user-select: none; user-select: none; }
 svg.person { flex: none; width: auto; }
 svg text { fill: var(--soft); font-size: 12px; font-family: inherit; }
 svg text.on { fill: var(--ink); font-weight: 500; }
 svg text.tip { fill: var(--on-paper); font-weight: 500; }
 svg text.tip.small { fill: #5d544c; font-size: 11px; font-weight: 400; }
-#day { touch-action: pan-y; cursor: crosshair; -webkit-user-select: none; user-select: none; }
+#day { touch-action: pan-y; cursor: crosshair; }
 .hit, .cell { cursor: pointer; }
 .hit { fill: transparent; }
 .cell { pointer-events: all; }
