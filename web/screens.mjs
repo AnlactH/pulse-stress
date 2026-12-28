@@ -1,8 +1,8 @@
 // The four screens and what surrounds them. Everything here only turns the state into
 // HTML, so it can be tested without a browser. Taps are handled in app.mjs.
-import { FULL_DAY, HOUR, SIGNALS, addDays, agreement, dayKey, dayOf, dayStart, debtNights, debtOf, levelOf, mean, measuredAt, nightReading, nightValue, OWN, ownShare, percentile, sd, sleepBalance, sleepNeed, sleepRange, swingOfSum, wakingDay } from './engine.mjs';
+import { FULL_DAY, HOUR, SIGNALS, addDays, agreement, dayKey, dayOf, dayStart, debtNights, debtOf, levelOf, mean, measuredAt, nightReading, nightValue, OWN, ownShare, percentile, sd, sleepDebts, sleepNeed, sleepRange, swingOfSum, wakingDay } from './engine.mjs';
 import { awaitingCode, redirectURI, secret, staysSignedIn } from './health.mjs';
-import { AGE_DAYS, AGE_SETTLED, AGE_WEEKS, NEED, ageOn, fitnessAge, fitnessTrend } from './personal.mjs';
+import { AGE_DAYS, AGE_SETTLED, AGE_WEEKS, NEED, YOUNGEST, ageOn, enoughSteps, fitnessAge, fitnessTrend } from './personal.mjs';
 import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, tip, tipWidth } from './draw.mjs';
 
 export const FIRST = 6; // the day is shown from this hour to midnight, or later on a late night
@@ -57,11 +57,11 @@ function folds(name, open, rows) {
 
 /** The night signals in the order of the body, from head to skin. `high` explains a high stress score, `low` a low one. */
 export const NIGHT = [
-  { key: 'sleep', name: 'Sleep', organ: 'brain', unit: ' h', digits: 1, bad: 'short sleep' },
+  { key: 'sleep', name: 'Sleep', organ: 'brain', unit: ' h', digits: 1, bad: 'short sleep', high: 'Less time to recover.', low: 'More time to recover.' },
   { key: 'resp', name: 'Breathing', organ: 'lungs', unit: ' a min', digits: 1, bad: 'fast breathing', high: 'Faster than usual can mean strain or a cold coming on.', low: 'Slow and steady.' },
   { key: 'hrv', name: 'HRV', organ: 'heart', unit: ' ms', digits: 0, bad: 'low HRV', high: 'Heart rate variability is the change between beats. Lower than usual points to strain or short recovery.', low: 'Heart rate variability is the change between beats. Higher than usual points to good recovery.' },
-  { key: 'rhr', name: 'Resting pulse', organ: 'heart', unit: ' bpm', digits: 0, bad: 'a high resting pulse', high: 'Your heart worked harder than usual overnight.', low: 'Your heart had a restful night.' },
-  { key: 'temp', name: 'Skin', organ: 'skin', unit: ' °C', digits: 1, bad: 'warm skin', high: 'Warmer than usual. Illness or a hot room can do this.', low: 'Cooler than usual.' },
+  { key: 'rhr', name: 'Resting pulse', organ: 'heart', unit: ' bpm', digits: 0, bad: 'a high resting pulse', high: 'At rest, your heart beat faster than usual. Stress, short recovery or an illness can do this.', low: 'At rest, your heart was calmer than usual.' },
+  { key: 'temp', name: 'Skin', organ: 'skin', unit: ' °C', digits: 1, bad: 'warm skin', high: 'Warmer than usual. A warm room, blankets or an illness can do this.', low: 'Cooler than usual, often just from a cooler room.' },
 ];
 const reading = (s, key, signal) => nightReading(s.data.days, key, signal.key, s.results[key]?.night.components);
 
@@ -199,7 +199,7 @@ function pulse(s) {
   if (!rest.length) return '';
   const now = s.ui.picked === today();
   const bpm = now ? rest.at(-1).bpm : percentile(rest.map((w) => w.bpm), 0.5);
-  return `<section class="slim"><h2><span class="badge">${icon('heart')}</span><span>Pulse<br><small class="soft">${now ? `While still, ${clock(rest.at(-1).start)}` : 'Typical while still'}</small></span></h2><span class="mid">${Math.round(bpm)}<small class="soft"> bpm</small></span></section>`;
+  return `<section class="slim"><h2><span class="badge">${icon('heart')}</span><span>Pulse<br><small class="soft">${now ? `Awake and still, ${clock(rest.at(-1).start)}` : 'Typical while awake and still'}</small></span></h2><span class="mid">${Math.round(bpm)}<small class="soft"> bpm</small></span></section>`;
 }
 
 /** Time without moving while awake. It is also what the day score looks at. */
@@ -228,14 +228,14 @@ function nightByNight(s, key) {
   const rows = nights.map(({ date: k, slept, missing }) => `<tr><th scope="row">${dayName(k, { weekday: 'short', month: 'short', day: 'numeric' })}</th><td>${exact(slept)}</td><td class="${missing > 0 ? 'more' : missing < 0 ? 'less' : ''}">${missing > 0 ? '+' : missing < 0 ? '−' : ''}${exact(Math.abs(missing))}</td></tr>`).reverse();
   return `<table class="nights"><thead><tr><th scope="col">Night</th><th scope="col">Slept</th><th scope="col">Owed</th></tr></thead><tbody>${rows.join('')}</tbody>
     <tfoot><tr><th scope="row">${plural(nights.length, 'night')}</th><td>${exact(nights.reduce((a, n) => a + n.slept, 0))}</td><td>${exact(debtOf(nights))}</td></tr></tfoot></table>
-    <p class="soft">Your last 14 nights count, and older ones drop out. Longer nights pay the debt back.</p>`;
+    <p class="soft">Your last 14 nights count, and older ones drop out. Longer nights pay the debt back. Only the time asleep counts, which is less than the time in bed.</p>`;
 }
 
 function sleepDebt(s) {
-  const night = sleepBalance(s.data.days, s.data.age)[s.ui.picked];
-  if (!night) return '';
+  const debt = sleepDebts(s.data.days, s.data.age)[s.ui.picked];
+  if (debt == null) return '';
   const open = s.ui.nights === 'on';
-  return `<section class="debt"><button data-nights="on" aria-expanded="${open}"><h2><span class="badge">${icon('bed')}</span><span>Sleep debt<br><small class="soft">${needs(s)}</small></span></h2><span class="mid">${night.debt < 3 ? 'None' : `${(night.debt / 60).toFixed(1)}<small class="soft"> h</small>`}</span>${icon('down')}</button>${open ? nightByNight(s, s.ui.picked) : ''}</section>`;
+  return `<section class="debt"><button data-nights="on" aria-expanded="${open}"><h2><span class="badge">${icon('bed')}</span><span>Sleep debt<br><small class="soft">${needs(s)}</small></span></h2><span class="mid">${debt < 3 ? 'None' : `${(debt / 60).toFixed(1)}<small class="soft"> h</small>`}</span>${icon('down')}</button>${open ? nightByNight(s, s.ui.picked) : ''}</section>`;
 }
 
 const ROW = 52;
@@ -270,13 +270,15 @@ function lastNight(s) {
 /** "15 below your usual 55 ms", or null when it is within the usual range. */
 const away = (n, { value, usual, score }) => (isUsual(score) ? null : `${Math.abs(value - usual).toFixed(n.digits)} ${value > usual ? 'above' : 'below'} your usual`);
 
+const TAKEN_OUT = soft(' What your exercise the day before usually does is already taken out.');
+
 function tellNight(s, all) {
   const pick = s.ui.organ;
   const scored = NIGHT.filter((n) => all[n.key].score != null);
   if (!pick) {
     if (!scored.length) return soft('After 5 nights, these are compared with your usual.');
     const bad = scored.filter((n) => isBad(all[n.key].score)).map((n) => n.name).map((name, i) => (i && name !== 'HRV' ? name.toLowerCase() : name));
-    return `${bad.length ? `${list(bad)} ${bad.length > 1 ? 'were' : 'was'} worse than your usual.` : 'Nothing was worse than your usual.'}${s.results[s.ui.picked]?.night.sick ? ` ${soft('Together, these fit an illness better than stress.')}` : ''}`;
+    return `${bad.join() === 'Skin' ? 'Skin was warmer than your usual.' : bad.length ? `${list(bad)} ${bad.length > 1 ? 'were' : 'was'} worse than your usual.` : 'Nothing was clearly worse than your usual.'}${s.results[s.ui.picked]?.night.sick ? ` ${soft('Together, these fit an illness better than stress.')}` : ''}`;
   }
   if (pick === 'heart') {
     const [hrv, rhr] = [NIGHT[2], NIGHT[3]].map((n) => [n, all[n.key]]);
@@ -284,7 +286,7 @@ function tellNight(s, all) {
       const say = ([n, r]) => away(n, r) ?? 'about your usual';
       const bad = [hrv, rhr].filter(([, r]) => isBad(r.score)).length;
       const good = [hrv, rhr].some(([, r]) => isGood(r.score));
-      return `HRV was ${say(hrv)}, resting pulse ${say(rhr)}. ${soft(bad > 1 ? 'Both point to strain or short recovery.' : bad ? 'One of the two points to strain.' : good ? 'Your heart recovered well.' : 'A normal night for your heart.')}${hrv[1].part?.sport || rhr[1].part?.sport ? soft(' What your exercise the day before usually does is already taken out.') : ''}`;
+      return `HRV was ${say(hrv)}, resting pulse ${say(rhr)}. ${soft(bad > 1 ? 'Both point to strain or short recovery.' : bad ? 'One of the two points to strain.' : good ? 'Your heart recovered well.' : 'A normal night for your heart.')}${hrv[1].part?.sport || rhr[1].part?.sport ? TAKEN_OUT : ''}`;
     }
   }
   const n = NIGHT.find((x) => x.key === (pick === 'heart' ? 'hrv' : pick));
@@ -292,13 +294,8 @@ function tellNight(s, all) {
   if (r.value == null) return soft(`No ${n.name === 'HRV' ? 'HRV' : n.name.toLowerCase()} reading for this night.`);
   if (r.score == null) return soft('After 5 nights, this is compared with your usual.');
   const tinted = (text) => `<span${isUsual(r.score) ? '' : ` style="color:${color(r.score)}"`}>${text}</span>`;
-  if (n.key === 'sleep') {
-    const { base, extra } = sleepBalance(s.data.days, s.data.age)[s.ui.picked];
-    const goal = extra < 3 ? `the ${neat(base)} you need.` : `${neat(base + extra)}: the ${neat(base)} you need and ${neat(extra)} for your sleep debt.`;
-    return `${tinted(`You got ${Math.round(r.part.value)}% of ${goal}`)} ${soft(`Your usual is ${Math.round(r.part.typical)}%.`)}`;
-  }
   const off = away(n, r);
-  return off ? `${tinted(`${off} ${r.usual.toFixed(n.digits)}${n.unit}.`)} ${soft(isBad(r.score) ? n.high : n.low)}` : `${n.name} is in your usual range, around ${r.usual.toFixed(n.digits)}${n.unit}.`;
+  return `${off ? `${tinted(`${off} ${r.usual.toFixed(n.digits)}${n.unit}.`)} ${soft(isBad(r.score) ? n.high : n.low)}` : `${n.name} is in your usual range, around ${r.usual.toFixed(n.digits)}${n.unit}.`}${r.part?.sport ? TAKEN_OUT : ''}`;
 }
 
 const round = (attributes, name, label, off) => `<button class="round" ${attributes} aria-label="${label}"${off ? ' disabled' : ''}>${icon(name)}</button>`;
@@ -362,7 +359,7 @@ function dayByDay(s) {
       <rect class="hit" data-pick="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${v == null ? 'no reading' : signal ? v.toFixed(signal.digits) + signal.unit : Math.round(v)}" x="${f1(i * width)}" y="40" width="${f1(width)}" height="114"/>`;
   }).join('');
   const shown = values[keys.indexOf(at)];
-  const name = METRICS.find(([k]) => k === s.ui.metric)[1];
+  const name = s.ui.metric === 'rhr' ? 'Resting pulse' : METRICS.find(([k]) => k === s.ui.metric)[1];
   const title = shown == null ? 'No reading' : signal ? `${name} ${shown.toFixed(signal.digits)}${signal.unit}` : `Stress ${Math.round(shown)}`;
   const when = dayName(at, { weekday: 'short', month: 'short', day: 'numeric' });
   const average = known.length ? `Average ${name === 'HRV' ? name : name.toLowerCase()} ${usual.toFixed(signal?.digits ?? 0)}${signal?.unit ?? ''}` : 'No readings yet';
@@ -375,25 +372,26 @@ function dayByDay(s) {
 
 /** Sleep debt after each night as columns of dots. A row is 20 minutes, or more if the largest debt needs over 15 rows. */
 function debtByDay(s) {
-  const nights = sleepBalance(s.data.days, s.data.age);
-  if (!Object.keys(nights).length) return '';
+  const debts = sleepDebts(s.data.days, s.data.age);
+  if (!Object.keys(debts).length) return '';
   const { count, keys, at, width, highlight, label } = across(s);
   const wide = count === 14 ? 4 : 2;
   const [ground, left, chosen] = [[], [], []];
-  const most = Math.max(...keys.map((k) => nights[k]?.debt ?? 0));
+  const most = Math.max(...keys.map((k) => debts[k] ?? 0));
   const step = [20, 30, 40, 60, 90, 120, 240].find((v) => most / v <= 15) ?? 480;
   keys.forEach((k, i) => {
-    if (!nights[k]) return;
-    const rows = Math.round(nights[k].debt / step);
+    if (debts[k] == null) return;
+    const rows = Math.round(debts[k] / step);
     const into = !rows ? ground : k === at ? chosen : left;
     for (let c = 0; c < wide; c++) for (let r = 0; r < Math.max(rows, 1); r++) into.push([(i + 0.5) * width + (c - (wide - 1) / 2) * 4.25, 70 - r * 4.25]);
   });
-  const night = nights[at];
-  const hit = (k, i) => `<rect class="hit" data-debt="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${nights[k] ? `sleep debt ${inHours(nights[k].debt)}` : 'no reading'}" x="${f1(i * width)}" y="0" width="${f1(width)}" height="95"/>`;
+  const debt = debts[at];
+  const known = debt != null;
+  const hit = (k, i) => `<rect class="hit" data-debt="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${debts[k] == null ? 'no reading' : `sleep debt ${inHours(debts[k])}`}" x="${f1(i * width)}" y="0" width="${f1(width)}" height="95"/>`;
   return card('bed', 'Sleep debt', `<span class="when">${dayName(at, { weekday: 'short', month: 'short', day: 'numeric' })}</span>`, `
-    <div class="amount"><span><span class="big">${night ? (night.debt / 60).toFixed(1) : '–'}</span><span class="of"> h</span></span><p class="soft">${night ? `Slept ${nightValue(s.data.days[at], 'sleep').toFixed(1)} h • Needed ${inHours(night.base)}` : 'No sleep reading'}</p></div>
+    <div class="amount"><span><span class="big">${known ? (debt / 60).toFixed(1) : '–'}</span><span class="of"> h</span></span><p class="soft">${known ? `Slept ${nightValue(s.data.days[at], 'sleep').toFixed(1)} h • Needed ${inHours(sleepNeed(s.data.age))}` : 'No sleep reading'}</p></div>
     <svg viewBox="0 0 306 95" role="group" aria-label="Sleep debt by day">${highlight(0, 95)}${dots(ground, 'var(--dim)', 1.7, 0.7)}${dots(left, 'var(--raised)', 3)}${dots(chosen, 'var(--pick)', 3)}${keys.map((k, i) => label(k, 89) + hit(k, i)).join('')}</svg>
-    <div class="line"><span class="soft">${needs(s)}.${hasAge(s) ? '' : ' To fit it to you, add your birthday in Settings.'}</span>${night ? `<button class="small" data-nights="on" aria-expanded="${s.ui.nights === 'on'}">Each night ${icon('down')}</button>` : ''}</div>${night && s.ui.nights === 'on' ? nightByNight(s, at) : ''}`);
+    <div class="line"><span class="soft">${needs(s)}.${hasAge(s) ? '' : ' To fit it to you, add your birthday in Settings.'}</span>${known ? `<button class="small" data-nights="on" aria-expanded="${s.ui.nights === 'on'}">Each night ${icon('down')}</button>` : ''}</div>${known && s.ui.nights === 'on' ? nightByNight(s, at) : ''}`);
 }
 
 function hours(s) {
@@ -416,12 +414,15 @@ function hours(s) {
     <p>${known.length > 3 ? `Highest near ${at(Math.max(...known))}, calmest near ${at(Math.min(...known))}.` : soft('After three days with readings, this shows your most and least stressful hours.')}</p>`);
 }
 
+/** An average swings far less than a single day, about 6 points over 14 days, so it takes less to be unusual. */
+const levelOfAverage = (score, days) => levelOf(50 + (score - 50) * Math.cbrt(days));
+
 function trendsScreen(s) {
   const scores = Array.from({ length: s.ui.range }, (_, i) => s.results[addDays(today(), -i)]?.score).filter((v) => v != null);
   const average = mean(scores);
   const n = (test) => scores.filter((v) => test(levelOf(v))).length;
   const sick = Array.from({ length: s.ui.range }, (_, i) => s.results[addDays(today(), -i)]).filter((d) => d?.night.sick).length;
-  const text = scores.length ? `Your stress averaged ${Math.round(average)} over ${plural(scores.length, 'day')}, ${VERDICT[levelOf(average)]}.${sick ? ` On ${sick} of them you may have been getting sick.` : ''}` : 'Your first score comes after 5 days. Readings show right away.';
+  const text = scores.length ? `Your stress averaged ${Math.round(average)} over ${plural(scores.length, 'day')}, ${VERDICT[levelOfAverage(average, scores.length)]}.${sick ? ` On ${sick} of them you may have been getting sick.` : ''}` : 'Your first score comes after 5 days. Readings show right away.';
   return `${heading('Trends', text)}${pill('range', 'Time range', [14, 30].map((d) => [d, `${d} days`, s.ui.range === d]))}
     ${scores.length ? `<section class="three">${[['Calm days', n((l) => l === 'low'), 'low'], ['Normal days', n((l) => l === 'usual'), 'ink'], ['Stressed days', n((l) => l === 'raised' || l === 'high'), 'raised']].map(([label, value, tint]) => `<div><span class="mid" style="color:var(--${tint})">${value}</span><br><span class="soft">${label}</span></div>`).join('')}</section>` : ''}
     ${dayByDay(s)}${debtByDay(s)}${hours(s)}`;
@@ -431,10 +432,10 @@ function trendsScreen(s) {
 
 const AGE_ROW = 77;
 const AGE_PARTS = [
-  { key: 'sleep', name: 'Sleep', organ: 'brain', show: (v) => `${v.toFixed(1)} h`, tell: () => 'Anything from 6.5 to 8 hours is neutral. Naps count.' },
+  { key: 'sleep', name: 'Sleep', organ: 'brain', show: (v) => `${v.toFixed(1)} h`, tell: (p, age) => `Anything from 6.5 to ${sleepRange(age)[1]} hours is neutral. Naps count.` },
   { key: 'fitness', name: 'Cardio fitness', organ: 'lungs', show: (v) => v.toFixed(1), tell: (p) => `Typical for your age is ${Math.round(p.typical)}. Higher is better.`, none: 'Your Fitbit has not worked it out yet. It would make this more exact.' },
   { key: 'pulse', name: 'Resting pulse', organ: 'heart', show: (v) => `${Math.round(v)} bpm`, tell: (p) => `Typical is ${Math.round(p.typical)}. Lower is better.` },
-  { key: 'steps', name: 'Steps a day', organ: 'legs', show: (v) => Math.round(v).toLocaleString(), tell: (p) => `Most people average about ${p.typical.toLocaleString()}. More helps up to about 11,000. Today counts once it is over.` },
+  { key: 'steps', name: 'Steps a day', organ: 'legs', show: (v) => Math.round(v).toLocaleString(), tell: (p, age) => `Half of the people studied walked less than about ${p.typical.toLocaleString()}. More helps up to ${enoughSteps(age).toLocaleString()}. Today counts once it is over.` },
 ];
 const AGE_HITS = [['fitness', 0, 60, 17, 28], ['fitness', -27, 64, 8, 32], ['fitness', 27, 64, 8, 32], ['steps', 0, 130, 18, 48], ['sleep', 0, 9, 10, 13], ['fitness', 0, 45, 14.5, 13], ['pulse', 2.4, 50, 7.5, 9]];
 const none = (v) => Math.abs(v) < 0.05;
@@ -517,15 +518,16 @@ function bodyScreen(s) {
   const { off, age } = shownAge(s, r);
   const real = Number(s.data.age);
   const range = Math.ceil(r.range);
-  const [from, to] = [Math.min(real, age - range) - 4, Math.max(real, age + range) + 4];
+  const low = Math.max(age - range, YOUNGEST);
+  const [from, to] = [Math.min(real, low) - 4, Math.max(real, age + range) + 4];
   const x = (v) => f1(((v - from) / (to - from)) * 306);
   const older = age > real;
   const label = (v, text, toRight, fill) => `<text x="${x(v) + (toRight ? -7 : 7)}" y="12" text-anchor="${toRight ? 'start' : 'end'}" style="fill:${fill}">${text}</text>`;
-  const scale = `<section><svg viewBox="0 0 306 50" role="img" aria-label="Fitness age ${age}, likely between ${age - range} and ${age + range}. Real age ${real}">
-    <line x1="0" x2="306" y1="28" y2="28" stroke="#fff" stroke-opacity=".25" stroke-dasharray="2 4"/><line x1="${x(age - range)}" x2="${x(age + range)}" y1="28" y2="28" stroke="var(--pick)" stroke-opacity=".32" stroke-width="12" stroke-linecap="round"/>
+  const scale = `<section><svg viewBox="0 0 306 50" role="img" aria-label="Fitness age ${age}, likely between ${low} and ${age + range}. Real age ${real}">
+    <line x1="0" x2="306" y1="28" y2="28" stroke="#fff" stroke-opacity=".25" stroke-dasharray="2 4"/><line x1="${x(low)}" x2="${x(age + range)}" y1="28" y2="28" stroke="var(--pick)" stroke-opacity=".32" stroke-width="12" stroke-linecap="round"/>
     <circle cx="${x(age)}" cy="28" r="7" fill="var(--pick)"/><circle cx="${x(real)}" cy="28" r="4.5" fill="#fff"/>
     ${label(age, `Fitness ${age}`, older, 'var(--pick)')}${label(real, `You ${real}`, !older, '#fff')}
-    <text x="${x(age - range)}" y="50" text-anchor="middle">${age - range}</text><text x="${x(age + range)}" y="50" text-anchor="middle">${age + range}</text></svg></section>`;
+    <text x="${x(low)}" y="50" text-anchor="middle">${low}</text><text x="${x(age + range)}" y="50" text-anchor="middle">${age + range}</text></svg></section>`;
   const rows = AGE_PARTS.map((p) => ({ ...p, part: r.parts.find((q) => q.key === p.key) }));
   const at = rows.findIndex((p) => p.key === s.ui.part);
   const chosen = rows[at];
@@ -535,7 +537,7 @@ function bodyScreen(s) {
     rates: { heart: 60 / (rows[2].part?.value ?? 60) },
   });
   const tell = !chosen ? 'Green makes you younger, orange older.'
-    : chosen.part ? `<span style="color:${yearsColor(chosen.part.years)}">${chosen.name}: ${yearsText(chosen.part.years).toLowerCase()}.</span> ${soft(chosen.tell(chosen.part))}` : soft(chosen.none ?? 'There are too few days with this reading yet.');
+    : chosen.part ? `<span style="color:${yearsColor(chosen.part.years)}">${chosen.name}: ${yearsText(chosen.part.years).toLowerCase()}.</span> ${soft(chosen.tell(chosen.part, real))}` : soft(chosen.none ?? 'There are too few days with this reading yet.');
   const top = s.demo ? '' : `<div class="top">${s.busy ? progress(s) : `<span>${s.data.syncedAt ? `Updated ${moment(s.data.syncedAt)}` : ''}</span>`}<span class="buttons">${syncButton(s)}</span></div>`;
   return `${top}${heading(`Your fitness age is about ${age}`, `${off ? `${plural(off, 'year')} ${r.delta < 0 ? 'younger' : 'older'} than you are` : 'The same as your real age'}.`)}${scale}${ageTrend(s, real)}
     ${card('body', 'Data', '', `<div class="split">${picture}<div>${rows.map((p) => `<button class="reading tall" data-part="${p.key}" aria-pressed="${p === chosen}"><span class="soft">${p.name}</span><span class="line"><span class="value">${p.part ? p.show(p.part.value) : '–'}</span><span class="soft">${newest(s, p.key)}</span></span><span class="years"${p.part ? ` style="color:${yearsColor(p.part.years)}"` : ''}>${p.part ? yearsText(p.part.years) : 'No value yet'}</span></button>`).join('')}</div></div><p class="tell" aria-live="polite">${tell}</p>`)}
@@ -549,9 +551,9 @@ const MEANING = {
   day: 'Your pulse while sitting still, compared with your usual at that time of day.',
   hrv: 'Heart rate variability, the change between beats. Low points to strain.',
   rhr: 'High points to strain, illness or short recovery.',
-  sleep: 'How much of the sleep you needed you got.',
+  sleep: 'Hours asleep, naps included. Short nights point to strain.',
   resp: 'Breaths a minute while asleep. Fast points to strain or illness.',
-  temp: 'While asleep. Warmer than usual points to illness or a hot room.',
+  temp: 'While asleep. The sensor sits inside the band, so a warm room counts too. Clearly warmer can point to illness.',
 };
 const percent = (v) => `${Math.round(v * 100)}%`;
 /** Shares as whole percentages that add up to 100. */
@@ -616,7 +618,7 @@ function how(s) {
   const nightNames = { hrv: 'HRV', rhr: 'resting pulse', sleep: 'sleep', resp: 'breathing', temp: 'skin' };
   const { status, have, before: was, after } = s.learned;
   const r = fitnessAge(s.data.days, s.data);
-  const lastNight = Object.keys(sleepBalance(s.data.days, s.data.age)).at(-1);
+  const lastNight = Object.keys(sleepDebts(s.data.days, s.data.age)).at(-1);
   const counted = lastNight ? debtNights(s.data.days, lastNight, s.data.age) : [];
   const debt = lastNight ? debtOf(counted) : null;
   const [low, high] = sleepRange(s.data.age);
@@ -626,41 +628,55 @@ function how(s) {
   const age = r.status === 'ready' ? shownAge(s, r).age : null;
   const rows = [
     ['score', 'Stress score', right(score), both ? `distance = (${total}% × day ${far(day.daytime.z)} + ${100 - total}% × night ${far(day.night.z)}) ÷ ${swingOfSum([day.share, 1 - day.share]).toFixed(2)} = ${far(day.z)}` : `distance = (${total}% × day + ${100 - total}% × night) ÷ usual swing`,
-      `Adds up how far day and night are from your normal, then scores it like each reading below. The day has its full weight after ${FULL_DAY / 4} hours at rest. Under 35 is calm, 35 to 64 normal, 65 to 84 raised, 85 and up high.${score != null && !both ? ' While one of the two is missing, the other counts alone.' : ''}`],
-    ['reading', 'Each reading', '0 to 100', 'distance = (today − usual) ÷ usual swing<br>score = 100 ÷ (1 + e<sup>−1.1 × distance</sup>)', 'Your usual scores 50. One swing worse scores 75, two score 90. For HRV and sleep, lower is worse. Nights compare with your last 30, days with your last 14. The 60 before count too, so lasting stress does not become normal. At first, the swing leans on what is typical for people, see “Whose data”.'],
+      `Adds up how far day and night are from your normal, then scores it like each reading below. The day has its full weight after ${FULL_DAY / 4} hours at rest. 26 to 74 is normal, 75 to 84 raised, 85 and up high. Even an ordinary day is raised or high about 1 time in 8.${score != null && !both ? ' While one of the two is missing, the other counts alone.' : ''}`],
+    ['reading', 'Each reading', '0 to 100', 'distance = (today − usual) ÷ usual swing<br>score = 100 ÷ (1 + e<sup>−1.1 × distance</sup>)', 'Your usual scores 50. One swing worse scores 75 and counts as raised, two score 90. Less than one swing is normal. For HRV and sleep, lower is worse. Nights compare with your last 30, days with your last 14. The 60 before count too, so lasting stress does not become normal. Skin follows the room, so it goes by the middle of the last 30, <a href="https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints" target="_blank" rel="noopener">as Google does it</a>. At first, the swing leans on what is typical for people, see “Whose data”.'],
     ['yours', 'Whose data', nights >= OWN ? 'Only yours' : `${nights} of ${OWN} nights`, `usual swing = ${mine}% your nights${mine < 100 ? ` + ${100 - mine}% typical people` : ''}`,
       `Every reading and your normal come only from your band. Just how much a reading usually swings starts with what is typical for people. That fades out over your first ${OWN} nights, because a few nights say little about it. How much each reading counts is a standard formula, until your check-ins tune it.`],
     ['day', 'Day score', right(daytime), 'pulse − your usual at that time', 'Measured every 15 minutes while you are awake and sitting still, until you fall asleep. Walking, chores, naps and exercise are left out. “Unusually high” is what you reach for 45 minutes on only about 1 day in 20.'],
-    ['sport', 'Exercise', 'Left out', 'effort = (pulse − resting) ÷ (highest − resting)<br>load = minutes × effort × 0.64 × e<sup>1.92 × effort</sup>',
-      'Comes from Google. If Google missed it, 10 minutes of moving at 40% effort or more are enough. It is left out until your pulse has settled, up to 5 hours after a long match. Hard exercise can also raise your pulse and lower your HRV the night after. The app learns how much from your own nights and takes it out. Check-ins during exercise don’t tune anything.'],
-    ['night', 'Night score', right(night), Object.entries(percents(mix.signals)).map(([k, v]) => `${v}% ${nightNames[k]}`).join(' + '), 'Added up as distances from your usual. Low HRV, short sleep, a high pulse, fast breathing and warm skin raise it. Sleep counts as the share you got of what you needed.'],
-    ['sick', 'Illness sign', key && day.night.sick ? 'Yes' : 'None', 'skin, breathing and resting pulse:<br>each at least 1 usual swing up', 'Illness tends to raise all three, stress mostly the pulse. On ordinary nights this happens about once in 60. Alcohol or a hot room can do it too, and a mild cold may not show. It is no diagnosis.'],
-    ['debt', 'Sleep debt', debt == null ? '–' : inHours(debt), `debt = nights × ${neat(sleepNeed(s.data.age))} − sleep${debt > 0 ? `<br>${counted.length} × ${exact(sleepNeed(s.data.age))} − ${exact(counted.reduce((a, n) => a + n.slept, 0))} = ${exact(debt)}` : ''}`, `Experts recommend ${low} to ${high} h ${hasAge(s) ? `at ${esc(s.data.age)}` : 'for adults'}. The middle counts as what you need. Your last 14 nights count, and the debt never goes below 0. For the night score, 30% of it is added to what you need, 1.5 h at most.`],
+    ['sport', 'Exercise', 'Left out', 'highest pulse = 208 − 0.7 × age<br>effort = (pulse − resting) ÷ (highest − resting)<br>load = minutes × effort × 0.64 × e<sup>1.92 × effort</sup>',
+      'Comes from Google. If Google missed it, 10 minutes of moving at 40% effort or more are enough. It is left out until your pulse has settled, up to 5 hours after a long match. Hard exercise can also raise your pulse and skin temperature and lower your HRV the night after. The app learns how much from your own nights and takes it out. Check-ins during exercise don’t tune anything.'],
+    ['night', 'Night score', right(night), Object.entries(percents(mix.signals)).map(([k, v]) => `${v}% ${nightNames[k]}`).join(' + '), 'Added up as distances from your usual. Low HRV, short sleep, a high pulse, fast breathing and warm skin raise it. Sleep counts in hours, naps included, up to the most that is recommended at your age. The studies show which way each one goes under stress or strain. How much each one counts is a choice of this app.'],
+    ['sick', 'Illness sign', key && day.night.sick ? 'Yes' : 'None', 'skin, breathing and resting pulse:<br>each at least 1 usual swing up', 'Illness tends to raise all three, stress mostly the pulse. On ordinary nights this happens once in 60 at most. Alcohol or a hot room can do it too, and a mild cold may not show. It is no diagnosis.'],
+    ['debt', 'Sleep debt', debt == null ? '–' : inHours(debt), `debt = nights × ${neat(sleepNeed(s.data.age))} − sleep${debt > 0 ? `<br>${counted.length} × ${exact(sleepNeed(s.data.age))} − ${exact(counted.reduce((a, n) => a + n.slept, 0))} = ${exact(debt)}` : ''}`, `Experts recommend ${low} to ${high} h ${hasAge(s) ? `at ${esc(s.data.age)}` : 'for adults'}. The middle counts as what you need. Your last 14 nights count, and the debt never goes below 0. It does not change your stress score. Your band counts only the time asleep, which people overestimate by about 0.8 h, so a few hours of debt are common.`],
     ['tuning', 'Tuning', status === 'learning' ? `${have.checkIns} of ${NEED.checkIns}` : tuned ? 'On' : 'Off', 'new weight = standard + what check-ins show',
       `Readings that follow how you feel count more (Bayesian ridge regression). It needs ${NEED.checkIns} check-ins over ${NEED.days} days, and is only used if it beats the standard on days it has not seen.${status === 'personal' ? ` Of two moments, it picked the more stressful one ${percent(after)} of the time, the standard ${percent(was)}.` : ''}`],
-    ['age', 'Fitness age', age == null ? '–' : `About ${age}`, `years = 8 × log₂(risk)${age == null ? '' : `<br>${s.data.age} ${r.parts.filter((p) => !none(p.years)).map((p) => `${signed(p.years)} ${p.key}`).join(' ')}`}`, `The risk of dying doubles about every 8 years of age, so large studies let habits be turned into years. ${r.parts?.some((p) => p.key === 'fitness') === false ? 'Steps count half, because active people also have a lower pulse.' : 'Pulse and steps count half, because they overlap with fitness.'}`],
-  ].map(([id, title, value, formula, text]) => [id, title, value, `<p class="formula">${formula}</p><p class="soft">${text}</p>`]);
+    ['age', 'Fitness age', age == null ? '–' : `About ${age}`, `years = 8 × log₂(risk)${age == null ? '' : `<br>${s.data.age} ${r.parts.filter((p) => !none(p.years)).map((p) => `${signed(p.years)} ${p.key}`).join(' ')}`}`, `The risk of dying doubles about every 8 years of age, so large studies let habits be turned into years. ${r.parts?.some((p) => p.key === 'fitness') === false ? 'Steps count half, because active people also have a lower pulse.' : 'Pulse and steps count half, because they overlap with fitness.'} The risk grows like that only from about 30 on. Before that, take it as a comparison with others your age. It never goes below ${YOUNGEST}.`],
+  ].map(([id, title, value, formula, text]) => [id, title, value, `<p class="formula">${formula}</p><p class="soft">${text}</p><p class="soft sources">${sources(id)}</p>`]);
   return card('formula', 'How it works', '', folds('how', s.ui.how, rows));
 }
 
-/** What the formulas rest on: topic, then for each study its name, its number at PubMed and what it found. */
+/** The topics in RESEARCH that a formula rests on. The others are a choice of this app. */
+const BASED_ON = { yours: ['swing'], sport: ['sport'], night: ['stress', 'sick'], sick: ['sick'], debt: ['debt'], age: ['years', 'fitness', 'pulse', 'steps', 'sleep'] };
+const studyLink = (name, number) => `<a href="https://pubmed.ncbi.nlm.nih.gov/${number}/" target="_blank" rel="noopener">${name}</a>`;
+function sources(id) {
+  const names = new Map((BASED_ON[id] ?? []).flatMap((topic) => RESEARCH.find(([key]) => key === topic)[2]).map(([name, number]) => [number, name.split(',')[0]]));
+  return names.size ? `Sources: ${[...names].map(([number, name]) => studyLink(name, number)).join(', ')}` : 'Not from a study. This is how this app works it out.';
+}
+
+/** What the formulas rest on: topic, then for each study its name, its number at PubMed, what it found and which company had a part in it. */
 const RESEARCH = [
   ['stress', 'Stress and HRV', [['Kim 2018, Psychiatry Investigation', 29486547, 'A review of studies on stress. In most of them HRV changed under stress, usually because the calming part of the nervous system was less active.']]],
   ['swing', 'Usual swings', [
-    ['Bellenger 2022, Sensors', 36146073, 'In 11 athletes, HRV changed by 5.4% (of its logarithm) from night to night. It is why one low night means little.'],
+    ['Bellenger 2022, Sensors', 36146073, 'In 11 athletes, HRV changed by 5.4% (of its logarithm) from night to night. It is why one low night means little.', 'the lab gets support from WHOOP, which makes the band'],
     ['Quer 2020, PLOS One', 32023264, 'For most people, the highest and lowest resting pulse of a week are only 3 bpm apart.'],
-    ['Natarajan 2021, npj Digital Medicine', 34526602, 'Fitbit data: breathing during sleep varies by 4 to 6% over two weeks, for people under 60.'],
-    ['Zhu 2021, Journal of Medical Internet Research', 34100763, 'Wrist temperature during sleep in 57 women. It had a spread of 0.34&nbsp;°C, which includes differences between the women, and rose by 0.3&nbsp;°C after ovulation.']]],
+    ['Natarajan 2021, npj Digital Medicine', 34526602, 'Fitbit data: for most people of 20 to 24, breathing during sleep varied by 2.3 to 9.5% over two weeks.', 'the authors work for Fitbit'],
+    ['Zhu 2021, Journal of Medical Internet Research', 34100763, 'Wrist temperature during sleep in 57 women. It had a spread of 0.34&nbsp;°C, which includes differences between the women, and rose by 0.3&nbsp;°C after ovulation.', 'some authors worked for Ava, which makes the tracker'],
+    ['Knutson 2007, Sleep', 17580601, 'Measured at the wrist, how long someone slept changed by 1.26 hours from night to night. So half an hour less says little.']]],
   ['sick', 'Signs of illness', [
-    ['Natarajan 2020, npj Digital Medicine', 33299095, 'Fitbit data of 2,745 people with COVID-19. During the illness, breathing and heart rate were usually up and HRV was down.'],
-    ['Smarr 2020, Scientific Reports', 33318528, 'In the first 50 people with COVID-19 in the study, a wearable picked up a rise in skin temperature that went along with fever.'],
-    ['Altini 2021, Sensors', 34883936, '28,175 people over five years. Being sick raised the resting pulse by 6% and lowered HRV by 10%. A lot of alcohol did about the same, so the two are hard to tell apart.'],
-    ['Natarajan 2021, npj Digital Medicine', 34526602, 'With COVID-19 symptoms, 36% had a reading of at least 3 more breaths a minute within the week around it. For the others, breathing rose less or not at all.']]],
+    ['Natarajan 2020, npj Digital Medicine', 33299095, 'Fitbit data of 2,745 people with COVID-19. During the illness, breathing and heart rate were usually up and HRV was down.', 'the authors were paid by Fitbit'],
+    ['Smarr 2020, Scientific Reports', 33318528, 'In the first 50 people with COVID-19 in the study, a wearable picked up a rise in skin temperature that went along with fever.', 'paid for by Oura, which makes the ring'],
+    ['Altini 2021, Sensors', 34883936, '28,175 people over five years. Being sick raised the resting pulse by 6% and lowered HRV by 10%. A lot of alcohol did about the same, so the two are hard to tell apart.', 'the author makes an HRV app'],
+    ['Natarajan 2021, npj Digital Medicine', 34526602, 'With COVID-19 symptoms, 36% had a reading of at least 3 more breaths a minute within the week around it. For the others, breathing rose less or not at all.', 'the authors work for Fitbit']]],
   ['sport', 'Exercise', [
-    ['Leota 2025, Nature Communications', 40234380, '14,689 people and 4 million nights. The harder and later the exercise, the higher the pulse and the lower the HRV that night, most of all when it ended less than 4 hours before sleep.'],
-    ['Hynynen 2010, International Journal of Sports Medicine', 20419617, 'Ten active men. In the night after an endurance session, the pulse was 9% higher and HRV 13% lower than after a day of rest.']]],
+    ['Leota 2025, Nature Communications', 40234380, '14,689 people and 4 million nights. The harder and later the exercise, the higher the pulse and the lower the HRV that night, most of all when it ended less than 4 hours before sleep.', 'two authors are from WHOOP, which makes the band'],
+    ['Hynynen 2010, International Journal of Sports Medicine', 20419617, 'Ten active men. In the night after an endurance session, the pulse was 9% higher and HRV 13% lower than after a day of rest.'],
+    ['Okamoto 2026, Physiological Reports', 42374861, 'A pilot with 14 runners. During 8 days of harder training, the skin on their chest got warmer at night than during normal training. The wrist was not measured.'],
+    ['Tanaka 2001, Journal of the American College of Cardiology', 11153730, 'The highest pulse is about 208 − 0.7 × age, from 351 studies with 18,712 people and a test of 514 more. That is an average, so yours can differ.'],
+    ['Morton 1990, Journal of Applied Physiology', 2246166, 'Turns training into one number that counts a high pulse far more, known as Banister’s training impulse. The app uses its numbers for men. Those for women differ, which matters little here, as you are only compared with yourself.'],
+    ['Fahey 2022, Archives of Physical Medicine and Rehabilitation', 33383032, 'Its table of exercise guidelines calls 40 to 59% of the way from the resting to the highest pulse moderate exercise.']]],
   ['debt', 'Sleep debt', [
     ['Hirshkowitz 2015, Sleep Health', 29073398, 'An expert panel recommends 8 to 10 hours for teenagers, 7 to 9 for adults and 7 to 8 from age 65. Sleep debt counts with the middle.'],
+    ['Lauderdale 2008, Epidemiology', 18854708, 'In 669 people, trackers measured 6 hours of sleep while they themselves said 6.8. Large studies of sleep and health ask people, so a measured debt looks larger than it is.'],
     ['Van Dongen 2003, Sleep', 12683469, 'Short nights add up. Attention slipped with every hour awake beyond 15.8 a day, which leaves 8.2 for sleep. After two weeks with 6 hours or less it was as poor as after up to two nights without sleep.']]],
   ['fitness', 'Cardio fitness', [
     ['Lang 2024, British Journal of Sports Medicine', 38599681, 'Each step in fitness (3.5 ml/kg/min) went with an 11 to 17% lower risk of dying. Fitness age uses 11%.'],
@@ -668,19 +684,21 @@ const RESEARCH = [
   ['pulse', 'Resting pulse', [
     ['Zhang 2016, CMAJ', 26598376, '46 studies with 1.2 million people. Every 10 bpm more went with a 9% higher risk of dying.'],
     ['Quer 2020, PLOS One', 32023264, 'The average resting pulse of 92,457 people with a wrist tracker was 65 bpm.']]],
-  ['steps', 'Steps', [['Paluch 2022, The Lancet Public Health', 35247352, '15 studies with 47,471 adults. Compared with 3,600 steps a day, the risk of dying was 40% lower at 5,800, 45% at 7,800 and 53% at 10,900.']]],
-  ['sleep', 'Sleep length', [['Yin 2017, Journal of the American Heart Association', 28889101, 'The risk of dying was lowest at about 7 hours. It was 6% higher for each hour less and 13% for each hour more.']]],
+  ['steps', 'Steps', [['Paluch 2022, The Lancet Public Health', 35247352, '15 studies with 47,471 adults. Compared with 3,600 steps a day, the risk of dying was 40% lower at 5,800, 45% at 7,800 and 53% at 10,900. It levelled off at 8,000 to 10,000, from age 60 at 6,000 to 8,000.']]],
+  ['sleep', 'Sleep length', [['Yin 2017, Journal of the American Heart Association', 28889101, 'The risk of dying was lowest at about 7 hours. It was 6% higher for each hour less and 13% for each hour more. Long sleep can also be a sign of an illness, so fitness age counts only what is beyond the recommended hours.']]],
   ['years', 'Risk in years', [
-    ['Spiegelhalter 2016, BMC Medical Informatics and Decision Making', 27496144, 'How a higher or lower risk becomes years of age. It says the risk of dying doubles about every 7 years.'],
+    ['Spiegelhalter 2016, BMC Medical Informatics and Decision Making', 27496144, 'How a higher or lower risk becomes years of age. It says the risk of dying doubles about every 7 years, from age 30 on.'],
     ['Fedichev 2018, Frontiers in Genetics', 30405692, 'Says about every 8 years, which fitness age uses.']]],
+  ['exact', 'How exact a band is', [['Nelson 2019, JMIR mHealth and uHealth', 30855232, 'One person wore an older Fitbit and a medical ECG for 24 hours. The Fitbit read 3.5 bpm too low on average. Your score compares you with yourself, so a steady error like that mostly cancels out.']]],
   ['trust', 'Living with scores', [
     ['Gavriloff 2018, Journal of Sleep Research', 29989248, '63 people with insomnia got made-up sleep scores. Those told they slept badly felt more tired and less alert by the evening than those told they slept well. A number can change how you feel, even when it is wrong.'],
     ['Baron 2017, Journal of Clinical Sleep Medicine', 27855740, 'Describes people who chased perfect tracker numbers, which can become a worry of its own.']]],
 ];
 
 const research = (s) => card('book', 'Research', '', `${folds('study', s.ui.study, RESEARCH.map(([id, title, studies]) => [id, title, studies.length > 1 ? `${studies.length} studies` : '1 study',
-  studies.map(([name, number, found]) => `<p><a href="https://pubmed.ncbi.nlm.nih.gov/${number}/" target="_blank" rel="noopener">${name}</a><br>${soft(found)}</p>`).join('')]))}
-  <p class="soft">The weights in the stress score are not from these studies. They are a starting point that your check-ins adjust.</p>`);
+  studies.map(([name, number, found, company]) => `<p>${studyLink(name, number)}<br>${soft(`${found}${company ? ` Company link: ${company}.` : ''}`)}</p>`).join('')]))}
+  <p class="soft">All of these appeared in peer-reviewed journals, where experts check a study before it is published. That makes it more reliable, not certain. Small studies say less, and where a company had a part in one, it says so.</p>
+  <p class="soft">Not from studies: how much each reading counts, the scale from 0 to 100, and where raised and high begin. The weights are a starting point that your check-ins adjust.</p>`);
 
 const secretField = () => `<label>Client secret<input id="secret" type="password"${secret() ? ' placeholder="Saved on this phone"' : ''} autocomplete="off" autocapitalize="off" spellcheck="false"></label>`;
 const secretHelp = 'Find it in your <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Google project</a>: open Stress tracker, tap Add secret and copy the new one. Treat it like a password. It is stored only on this phone and sent only to Google.';

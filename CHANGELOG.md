@@ -27,6 +27,15 @@ All notable changes to this project are documented here. The format is based on
     count too. The fitness age uses all 30 days of them (before: 20) and shows today's values, when it
     was updated and a sync button. Opening the page syncs after 1 minute instead of 15.
     New values show as soon as they are in, and leaving during a sync keeps them.
+  - A resting pulse that Google worked out without any sleep is left out, as it is some beats higher.
+    Trends calls it "Resting pulse", as "Pulse" is the one while awake and still.
+  - Raised starts at 75 points and calm at 25, which is one usual swing (before: 65 and 35). Before, about one in
+    four ordinary days was called stressed, now it is one in eight. An average over many days needs less.
+  - Sleep counts in hours against the own usual, up to the most recommended at the own age, and swings by 1.2 h
+    at first (Knutson 2007, before: about 0.7 h, a guess). Before, it counted as a share of the need with sleep
+    debt, so the word could contradict the hours next to it. Sleep debt no longer changes the score.
+  - Skin temperature goes by the middle of the last 30 nights, as Google does it, so one cold night or a
+    heated bedroom no longer makes every night look warm. What exercise does to it is learned and taken out.
   - Exercise is left out until the pulse has settled, for longer after a hard match than after a walk.
     What Google did not log is found by pulse and movement. What exercise does to the pulse and HRV
     of the night after is learned from the own nights and taken out. The widget now asks for
@@ -42,6 +51,10 @@ All notable changes to this project are documented here. The format is based on
   times without movement, so chores that take few steps no longer count as stress.
 - **A guide, not a rule**: a note at the bottom of the settings about how much the scores can say, and
   the studies behind usual swings, signs of illness and living with scores.
+- **Sources** under every formula in "How it works", or a note that it is a choice of this app. The research list says
+  that the studies are peer-reviewed and where a company had a part in one, and has the sources that were missing.
+- **Fitness age** no longer counts sleep within the recommended hours as too long (before: from 8 h on),
+  steps stop helping where the studies level off, and it never goes below 18.
 - **Fitness age** is the new name of the body age in the web tracker. It shows a trend over 12 weeks,
   and naps count as sleep.
 - The web tracker and the widget load the average heart rate of each minute instead of every single

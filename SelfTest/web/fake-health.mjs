@@ -1,4 +1,4 @@
-import { addDays, dayKey, dayStart } from '../../web/engine.mjs';
+import { addDays, dayKey, dayStart, wakingDay } from '../../web/engine.mjs';
 
 const H = 3_600_000;
 const M = 60_000;
@@ -8,8 +8,9 @@ const isoOf = (t) => new Date(t).toISOString();
 /** What a test can change: hours from midnight to falling asleep, whether averages by minute
  * are offered (or 'empty'), the answer to when the user sat still, and
  * how many days ago the band last sent its data. `match` is one of tennis: {ago, from, to, logged},
- * and `nap` a long one in the afternoon, so many days ago. `totals` is what Google counts as steps by day, or null if it refuses. */
-export const fake = { bed: -1, byMinute: true, still: 200, away: 0, match: null, nap: null, totals: 100 };
+ * and `nap` a long one in the afternoon, so many days ago. `totals` is what Google counts as steps by day, or null if it refuses. `awake` are the
+ * days, counted back from today, whose resting pulse was worked out without sleep. */
+export const fake = { bed: -1, byMinute: true, still: 200, away: 0, match: null, nap: null, totals: 100, awake: [] };
 
 /** Answers like the Google Health API, with invented data. `sent` is the body of a POST request. */
 export function fakeHealth(url, tempStatus = 200, fitnessStatus = 200, sent = null) {
@@ -28,7 +29,9 @@ export function fakeHealth(url, tempStatus = 200, fitnessStatus = 200, sent = nu
   const match = fake.match && [dayStart(addDays(today, -ago)) + first * H, dayStart(addDays(today, -ago)) + last * H];
   if (type === 'sleep') return reply([...nap, ...keys.map((k) => ({ sleep: { interval: { startTime: isoOf(dayStart(k) + fake.bed * H), endTime: isoOf(dayStart(k) + 7 * H) }, summary: { minutesAsleep: '450' }, metadata: { mainSleep: true } } }))]);
   if (type === 'heart-rate-variability') return reply([...nap.map(() => ({ heartRateVariability: { sampleTime: { physicalTime: isoOf(napDay + 14 * H) }, rootMeanSquareOfSuccessiveDifferencesMilliseconds: 12 } })), ...keys.map((k, i) => ({ heartRateVariability: { sampleTime: { physicalTime: isoOf(dayStart(k) + 3 * H) }, rootMeanSquareOfSuccessiveDifferencesMilliseconds: i ? 58 + (i % 3) * 2 : 40 } }))]);
-  if (type === 'daily-resting-heart-rate') return daily('dailyRestingHeartRate', 'beatsPerMinute', (i) => String(i ? 54 + (i % 3) : 62));
+  if (type === 'daily-resting-heart-rate') {
+    return reply(keys.map((k, i) => ({ dailyRestingHeartRate: { date: dateOf(k), beatsPerMinute: String(fake.awake.includes(i) ? 71 : i && k !== wakingDay(Date.now()) ? 54 + (i % 3) : 62), dailyRestingHeartRateMetadata: { calculationMethod: fake.awake.includes(i) ? 'ONLY_WITH_AWAKE_DATA' : 'WITH_SLEEP' } } })));
+  }
   if (type === 'daily-respiratory-rate') return daily('dailyRespiratoryRate', 'breathsPerMinute', () => 14.5);
   if (type === 'daily-sleep-temperature-derivations') return tempStatus === 200 ? daily('dailySleepTemperatureDerivations', 'nightlyTemperatureCelsius', () => 34.1) : { status: tempStatus, body: { error: { message: 'no' } } };
   if (type === 'daily-vo2-max') return fitnessStatus === 200 ? daily('dailyVo2Max', 'vo2Max', () => 41.5) : { status: fitnessStatus, body: { error: { message: 'no' } } };

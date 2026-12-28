@@ -1,4 +1,4 @@
-import { addDays, analyze, dayOf, measuredAt, sleepPerformance, wakingDay } from './engine.mjs';
+import { addDays, analyze, dayOf, measuredAt, wakingDay } from './engine.mjs';
 import { api, finishSignIn, forgetToken, pasteCode, secret, setSecret, signIn, signOut, signedIn, snapshot, staysSignedIn, takeAnswer } from './health.mjs';
 import { sync } from './sync.mjs';
 import { ageOn, learnMix } from './personal.mjs';
@@ -36,15 +36,14 @@ function save() {
 }
 function compute() {
   data.age = String(ageOn(data.birthday, today()) ?? data.age); // one year older on every birthday
-  const slept = sleepPerformance(data.days, data.age);
-  standard = analyze(data.days, slept);
+  standard = analyze(data.days, data.age);
   for (const c of data.checkIns) {
     // An earlier result only stays when its day is gone. Otherwise it was during exercise, for example.
     const known = standard[dayOf(c.t, data.days)]?.daytime.windows.length;
     c.score = measuredAt(c.t, standard) ?? (known ? null : c.score ?? null);
   }
   learned = learnMix(data.checkIns, standard);
-  tuned = learned.mix ? analyze(data.days, slept, learned.mix) : standard;
+  tuned = learned.mix ? analyze(data.days, data.age, learned.mix) : standard;
   results = data.adjust ? tuned : standard;
 }
 const maxHR = () => 208 - 0.7 * (Number(data.age) || 30);

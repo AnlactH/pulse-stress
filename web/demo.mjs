@@ -20,7 +20,7 @@ export function demoData() {
     const bed = -1.8 + noise(0.8) + (i === 4 ? 2.9 : 0); // once after midnight
     days[key] = {
       date: key,
-      hrv: (tense ? 45 : 58) + noise(7),
+      hrv: (tense ? 45 : 58) + noise(9),
       rhr: (tense ? 60 : ill ? 58.5 : 56) + noise(2),
       resp: (ill ? 15.2 : 14.4) + noise(0.5),
       temp: (ill ? 34.8 : 34.2) + noise(0.4),

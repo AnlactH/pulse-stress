@@ -1,7 +1,7 @@
 // Draws all screens with invented data and compares what they say with the formulas.
 // Run: node SelfTest/web/screens-test.mjs
 import { readFileSync } from 'node:fs';
-import { addDays, analyze, dayKey, dayStart, levelOf, measuredAt, sleepBalance, sleepNeed, sleepPerformance, wakingDay } from '../../web/engine.mjs';
+import { addDays, analyze, dayKey, dayStart, levelOf, measuredAt, sleepDebts, sleepNeed, wakingDay } from '../../web/engine.mjs';
 import { fitnessTrend, learnMix } from '../../web/personal.mjs';
 
 let failures = 0;
@@ -22,11 +22,10 @@ const TODAY = wakingDay(Date.now());
 const VIEW = { tab: 'today', organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null, weight: 'hrv', how: null, study: null, row: null, sheet: false, saved: null };
 const scored = new Map(); // scoring takes longer than drawing, so do it once for each data set
 function score(data) {
-  const slept = sleepPerformance(data.days, data.age);
-  const standard = analyze(data.days, slept);
+  const standard = analyze(data.days, data.age);
   for (const c of data.checkIns) c.score = measuredAt(c.t, standard) ?? c.score;
   const learned = learnMix(data.checkIns, standard);
-  scored.set(data, { standard, learned, tuned: learned.mix ? analyze(data.days, slept, learned.mix) : standard });
+  scored.set(data, { standard, learned, tuned: learned.mix ? analyze(data.days, data.age, learned.mix) : standard });
 }
 function screen(data, view = {}, more = {}) {
   if (!scored.has(data)) score(data);
@@ -86,12 +85,12 @@ const ageText = (d) => plain(shows(d, { tab: 'score', how: 'age' }));
 check(ageText(sample()).includes('Pulse and steps count half') && !ageText(unfit).includes('Pulse and steps count half') && ageText(unfit).includes('Steps count half'), 'Fitness age explains how much the pulse counts, with and without cardio fitness');
 const nights = (...hours) => Object.fromEntries(hours.map((h, i) => [`2026-01-0${i + 1}`, { sleeps: h ? [{ start: 0, end: 1, asleep: h * 60, main: true }] : [] }]));
 check([13, 14, 17, 18, 40, 64, 65, '', undefined, 0].map((age) => sleepNeed(age) / 60).join() === '10,9,9,8,8,8,7.5,8,8,8', 'The sleep need is the middle of the recommended hours for each age');
-const debts = (...hours) => Object.values(sleepBalance(nights(...hours), 40)).map((b) => +(b.debt / 60).toFixed(2));
-check(String(debts(7, 8, 10)) === '1,1,0' && String(debts(4.5, 2, 9)) === '3.5,9.5,8.5' && String(debts(4, 4, 4).at(-1)) === '12' && String(debts(10, 7, 7)) === '0,0,0' && debts(...Array(9).fill(7)).at(-1) === 9 && Math.abs(sleepBalance(nights(2, 2, 8), 40)['2026-01-03'].share - 800 / 9.5) < 1e-9 && String(debts(7, 0, 7)) === '1,2' && sleepBalance(nights(7), 65)['2026-01-01'].debt === 30 && Math.abs(sleepBalance(nights(6, 8), 40)['2026-01-02'].share - 800 / 8.6) < 1e-9, 'Sleep debt grows with short nights and is paid back by long ones, and at most 1.5 h of it count for the score');
+const debts = (...hours) => Object.values(sleepDebts(nights(...hours), 40)).map((debt) => +(debt / 60).toFixed(2));
+check(String(debts(7, 8, 10)) === '1,1,0' && String(debts(4.5, 2, 9)) === '3.5,9.5,8.5' && String(debts(4, 4, 4).at(-1)) === '12' && String(debts(10, 7, 7)) === '0,0,0' && debts(...Array(9).fill(7)).at(-1) === 9 && String(debts(7, 0, 7)) === '1,2' && sleepDebts(nights(7), 65)['2026-01-01'] === 30, 'Sleep debt grows with short nights and is paid back by long ones');
 const rested = sample();
 Object.values(rested.days).forEach((d, i) => d.sleeps.forEach((n) => { n.asleep = i % 9 < 4 ? 400 : 510; }));
 rested.age = '40';
-const owed = Object.values(sleepBalance(rested.days, 40)).at(-1).debt;
+const owed = Object.values(sleepDebts(rested.days, 40)).at(-1);
 const cards = (data, view) => Object.fromEntries(shows(data, { tab: 'trends', ...view }).split('<section').map(plain).flatMap((t) => ['Day by day', 'Sleep debt'].filter((n) => t.includes(n)).map((n) => [n, t])));
 const [byDay, debtCard] = Object.values(cards(rested, { metric: 'sleep' }));
 check(/Average sleep \d\.\d h/.test(byDay) && !byDay.includes('The band is') && !byDay.includes('Sleep debt'), 'The sleep chart gives the average in plain words');
@@ -134,13 +133,16 @@ check(inSample.includes('id="birthday"') && !/data-row="(google|widget|alerts|da
 const calm = glow(20);
 check(String(glow(35)) === String(calm) && calm[0].includes('#93ad62 100%') && glow(85)[0].includes('#b9655c 100%') && glow(100)[0] === glow(85)[0] && String(glow(null)) === String(glow(50)) && glow(50)[0].includes(' 0%'), 'The background goes from green over neutral to a soft red');
 const felt = (view) => mood(screen(rested, view));
-const day = analyze(rested.days, sleepPerformance(rested.days, 40))[TODAY];
+const day = analyze(rested.days, 40)[TODAY];
 const of = (signal) => day.night.components.find((c) => c.signal === signal).score;
 check(['hrv', 'rhr', 'sleep'].every((metric) => felt({ tab: 'trends', metric }) === of(metric)) && ['sleep', 'resp', 'hrv', 'temp'].every((organ) => felt({ organ }) === of(organ))
   && felt({ organ: 'heart' }) === Math.max(of('hrv'), of('rhr')) && felt({ tab: 'trends', metric: 'hrv', pick: addDays(TODAY, -1) }) !== of('hrv') && felt({ tab: 'body' }) < 50 && mood(screen({ ...sample(), days: {} }, { organ: 'hrv' })) == null, 'The background follows the reading that is open');
 const topics = [...ownPage.matchAll(/data-study="(\w+)"/g)].map(([, study]) => shows(sample(), { tab: 'score', study }));
-const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">[A-Z][\w ]+ 20\d\d, /g)].map((m) => m[1]));
-check(papers.every((p) => p.length) && papers.length === 11 && new Set(papers.flat()).size === 21 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 21 studies behind the formulas');
+const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">[A-Z][\w ]+ (?:19|20)\d\d, /g)].map((m) => m[1]));
+check(papers.every((p) => p.length) && papers.length === 12 && new Set(papers.flat()).size === 28 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 28 studies behind the formulas');
+const origins = [...ownPage.matchAll(/data-how="(\w+)"/g)].map(([, how]) => shows(sample(), { tab: 'score', how }).match(/<p class="soft sources">(.*?)<\/p>/)?.[1] ?? '');
+const cited = origins.map((html) => [...html.matchAll(/nih\.gov\/(\d+)\//g)].map((m) => m[1]));
+check(origins.length === 10 && origins.every((html, i) => (cited[i].length ? html.startsWith('Sources: ') && new Set(cited[i]).size === cited[i].length : html.startsWith('Not from a study'))) && cited.flat().every((number) => papers.flat().includes(number)) && cited.filter((c) => c.length).length === 6, 'Every formula says which studies it rests on, or that there are none');
 check(plain(ownPage).indexOf('A guide, not a rule') > plain(ownPage).indexOf('Living with scores'), 'The note that the score is only a guide comes last');
 const whose = (nights) => {
   const d = sample();
@@ -297,6 +299,39 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   const alerts = Object.keys(s.days).filter((k) => plain(shows(s, { picked: k })).includes('Unusually high:'));
   check(alerts.length >= 3 && alerts.length <= 5 && alerts.every((k) => screen(s).results[k].score >= 85), `In the sample, only stressful days are unusually high for 45 minutes (${alerts.length})`);
   check(screen(s).learned.status === 'personal', 'In the sample, the score is tuned');
+}
+// The fitness age of someone young.
+{
+  const s = { ...sample(), birthday: '', age: '20', sex: 'male' };
+  for (const d of Object.values(s.days)) Object.assign(d, { rhr: 48, steps: 14000, vo2: 58 });
+  const html = shows(s, { tab: 'body', part: 'steps' });
+  const [, age, low] = html.match(/aria-label="Fitness age (\d+), likely between (\d+) and/).map(Number);
+  check(age === 18 && low === 18 && plain(html).includes('2 years younger') && plain(html).includes('More helps up to 10,000'), 'Someone young and fit is not made younger than 18');
+}
+// Averages swing less than single days.
+{
+  const s = screen(sample(), { tab: 'trends' });
+  const told = (score, days) => plain(page({ ...s, results: Object.fromEntries(Array.from({ length: days }, (_, i) => [addDays(TODAY, -i), { ...s.results[TODAY], score }])) })).match(/averaged \d+ over \d+ days?, ([^.]+)/)[1];
+  check(told(57, 14) === 'about your normal' && told(62, 14) === 'above your normal' && told(62, 1) === 'about your normal' && told(38, 14) === 'below your normal' && told(75, 14) === 'far above your normal', 'It takes less for the average of many days to be unusual');
+}
+// Two kinds of pulse, each with its own name.
+{
+  const s = sample();
+  const [then, trend] = [plain(shows(s, { picked: addDays(TODAY, -3) })), shows(s, { tab: 'trends', metric: 'rhr' })];
+  check(/Pulse Typical while awake and still \d\d bpm/.test(then) && /Resting pulse \d\d bpm/.test(trend) && /Average resting pulse \d\d bpm/.test(trend), 'The pulse while still and the resting pulse have different names');
+}
+// Skin temperature: only what is clearly warmer gets a word, and it says what else can cause it.
+{
+  const s = sample();
+  const nights = Object.keys(s.days).sort();
+  const usual = () => screen(s).results[TODAY].night.components.find((c) => c.signal === 'temp').typical;
+  s.days[TODAY].temp = usual() + 0.2;
+  scored.delete(s);
+  const said = (organ = null) => plain(shows(s, { organ }));
+  check(/Skin is in your usual range, around 34\.\d °C\./.test(said('temp')) && !/Skin(,| and| was)/.test(said().split('Your usual')[1] ?? ''), 'A slightly warm night counts as usual');
+  s.days[TODAY].temp = usual() + 0.9;
+  scored.delete(s);
+  check(/0\.9 above your usual 34\.\d °C\. Warmer than usual\. A warm room, blankets or an illness/.test(said('temp')) && nights.length > 20, 'A clearly warm one says so, and what can cause it');
 }
 // Signs of an illness, sitting time and the trend of the fitness age.
 {

@@ -136,6 +136,7 @@ label { display: grid; gap: 6px; font-size: 13px; color: var(--soft); }
 .fresh { animation: appear .3s ease-out; }
 .formula { background: var(--well); border-radius: 14px; padding: 11px 13px; font-size: 14px; line-height: 1.5; text-wrap: balance; }
 .formula sup { font-size: 11px; line-height: 0; }
+.sources { font-size: 12px; }
 
 /* Charts */
 svg { display: block; width: 100%; height: auto; overflow: visible; -webkit-user-select: none; user-select: none; }

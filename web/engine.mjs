@@ -4,12 +4,15 @@
 // Each reading becomes a distance from the user's own normal, counted in usual swings (z).
 // Distances are added up by weight and only then turned into a score from 0 to 100, where
 // 50 is normal. So a score is equally rare for one reading, a night, a day and the total.
+// What is within one usual swing is called normal, which are the scores from 26 to 74.
 // SelfTest/web/accuracy.mjs measures how well that works on people whose stress is known.
 
 const MIN = 60_000;
 export const HOUR = 60 * MIN;
 export const WINDOW = 15 * MIN;
 export const HIGH = 85;
+const RAISED = 75; // one usual swing above the normal
+const LOW = 25; // and one below
 export const MIN_BASELINE = 5;
 const SLOPE = 1.1;
 const BASELINE_NIGHTS = 30;
@@ -48,16 +51,19 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 /**
  * `typical` is how much a person's nights usually swing, `least` the smallest swing that is believed.
  * Measured: HRV 5.4% of its logarithm, so about 0.2, in a short part of the night (Bellenger 2022).
- * Resting pulse 3 bpm between the highest and lowest day of a week (Quer 2020). Breathing 4.7 to
- * 5% (Natarajan 2021). Skin temperature below 0.34 °C, which includes differences between people
- * (Zhu 2021). The one for sleep is an estimate.
+ * Resting pulse 3 bpm between the highest and lowest day of a week (Quer 2020), and it comes in
+ * whole beats, so one more must not count. Breathing 4.7 to 5% (Natarajan 2021). Skin temperature
+ * 0.34 °C with a sensor on the skin, which includes differences between people (Zhu 2021). In a
+ * Fitbit Air the sensor sits inside the case, so the room moves it more, which is an estimate.
+ * Sleep 1.26 h from night to night (Knutson 2007).
+ * `sport` marks what exercise the day before can change, `room` what the bedroom changes as well.
  */
 export const SIGNALS = {
-  hrv: { weight: 0.4, typical: 0.18, least: 0.05, direction: -1, log: true },
-  rhr: { weight: 0.25, typical: 1.7, least: 1, direction: 1 },
-  sleep: { weight: 0.2, typical: 9, least: 5, direction: -1 },
+  hrv: { weight: 0.4, typical: 0.18, least: 0.05, direction: -1, log: true, sport: true },
+  rhr: { weight: 0.25, typical: 1.7, least: 1.2, direction: 1, sport: true },
+  sleep: { weight: 0.2, typical: 1.2, least: 0.6, direction: -1 },
   resp: { weight: 0.1, typical: 0.7, least: 0.3, direction: 1 },
-  temp: { weight: 0.05, typical: 0.3, least: 0.2, direction: 1 },
+  temp: { weight: 0.05, typical: 0.4, least: 0.3, direction: 1, sport: true, room: true },
 };
 
 // MARK: Dates (local time)
@@ -125,6 +131,12 @@ export function normal(values, count) {
   return recent + 0.5 * Math.min(older.length / (OLDER / 2), 1) * (mean(older) - recent);
 }
 
+/**
+ * The normal level of what the bedroom changes: the middle value, as Google does it. One cold night
+ * hardly moves it, and it follows when the heating comes on, as that is no stress that lasts.
+ */
+const normalInRoom = (values, count) => percentile(values.slice(-count), 0.5);
+
 /** The usual swing of a weighted sum of distances, each with a usual swing of 1. */
 export function swingOfSum(weights) {
   const sum = weights.reduce((a, w) => a + w, 0);
@@ -137,7 +149,7 @@ export const combine = (parts) => parts.reduce((a, [z, w]) => a + z * w, 0) / sw
 /** Goes by the rounded score, so that the level always fits the number on the screen. */
 export const levelOf = (score) => {
   const shown = Math.round(score);
-  return shown >= HIGH ? 'high' : shown >= 65 ? 'raised' : shown >= 35 ? 'usual' : 'low';
+  return shown >= HIGH ? 'high' : shown >= RAISED ? 'raised' : shown > LOW ? 'usual' : 'low';
 };
 
 // MARK: Raw samples, all as [milliseconds, value]
@@ -331,41 +343,33 @@ export function debtNights(days, key, age) {
 /** What these nights add up to. More sleep than needed is no debt. */
 export const debtOf = (nights) => Math.max(nights.reduce((a, n) => a + n.missing, 0), 0);
 
-/**
- * Sleep need and sleep debt, in minutes, for each night with sleep.
- * @returns day key -> {base, extra, share, debt}. `base` is the need at this age and `extra`
- *   30% of the debt from before, of which 5 h count. `share` is the sleep as a percentage of both.
- */
-export function sleepBalance(days, age) {
-  const base = sleepNeed(age);
+/** The sleep debt after each night with sleep: day key -> minutes. */
+export function sleepDebts(days, age) {
   const result = {};
   for (const key of Object.keys(days).sort()) {
     const nights = debtNights(days, key, age);
-    if (nights.at(-1)?.date !== key) continue;
-    const extra = Math.min(debtOf(nights.slice(0, -1)), 300) * 0.3;
-    result[key] = { base, extra, share: Math.min(100, (nights.at(-1).slept / (base + extra)) * 100), debt: debtOf(nights) };
+    if (nights.at(-1)?.date === key) result[key] = debtOf(nights);
   }
   return result;
 }
-/** Sleep as a percentage of need. */
-export const sleepPerformance = (days, age) => Object.fromEntries(Object.entries(sleepBalance(days, age)).map(([key, s]) => [key, s.share]));
 
 // MARK: Analysis
 
 /**
  * @param days day key -> {date, hrv, rhr, resp, temp, sleeps, workouts, sport, rest, restStatus}
+ * @param age sleep beyond what is recommended at this age adds nothing
  * @param mix optional personal weights from personal.mjs: {day, signals}
  * @param from leaves out the days before this one, which takes less time
  * @returns day key -> {date, night, daytime, share, z, score}. `share` is the weight of the day.
  */
-export function analyze(days, performance = sleepPerformance(days), mix = null, from = '') {
+export function analyze(days, age = '', mix = null, from = '') {
   const keys = Object.keys(days).sort();
   const result = {};
   const loads = Object.fromEntries(keys.map((k) => [k, Math.min(loadOn(days[addDays(k, -1)]) / HARD, 1.5)]));
   keys.forEach((key, i) => {
     if (key < from) return;
     const earlier = keys.slice(0, i).map((k) => days[k]);
-    const night = nightScore(days[key], earlier, performance, mix, loads);
+    const night = nightScore(days[key], earlier, sleepRange(age)[1], mix, loads);
     const daytime = daytimeScore(days[key], earlier.map((d) => d.rest).filter(Boolean));
     // A morning says little about the whole day, so the day's weight grows with the time measured.
     const share = (mix?.day ?? 0.5) * Math.min((days[key].rest?.length ?? 0) / FULL_DAY, 1);
@@ -379,7 +383,7 @@ export function analyze(days, performance = sleepPerformance(days), mix = null, 
 const loadOn = (day) => (day?.sport ?? day?.workouts ?? []).reduce((a, x) => a + (x.load ?? 0), 0);
 
 /**
- * How much a hard day of exercise strains the pulse or HRV of the night after, in usual swings.
+ * How much a hard day of exercise strains the pulse, HRV or skin temperature of the night after, in usual swings.
  * It only goes by the own nights: [[exercise, distance], ...]. The fewer there are after
  * exercise, the closer it stays to 0 (Bayesian ridge regression). It never counts as calming.
  */
@@ -390,10 +394,10 @@ export function strainOf(nights) {
   return clamp(both / (spread + STRAIN_BELIEF), 0, MOST_STRAIN);
 }
 
-function nightScore(today, history, performance, mix, loads) {
+function nightScore(today, history, longest, mix, loads) {
   const read = (signal, day) => {
-    const v = signal === 'sleep' ? performance[day.date] : day[signal];
-    return v == null || (signal === 'hrv' && v <= 0) ? null : v;
+    const v = nightValue(day, signal);
+    return signal === 'sleep' && v != null ? Math.min(v, longest) : v;
   };
   const components = [];
   let nights = 0;
@@ -404,17 +408,19 @@ function nightScore(today, history, performance, mix, loads) {
     if (signal === 'hrv' || signal === 'rhr') nights = Math.max(nights, Math.min(past.length, BASELINE_NIGHTS));
     const value = read(signal, today);
     if (value == null || past.length < MIN_BASELINE) continue;
-    // What exercise does to this person's pulse and HRV is taken out of every night, so only the rest counts.
+    // What exercise does to this person's nights is taken out of each of them, so only the rest counts.
     let strain = 0;
-    if (signal === 'hrv' || signal === 'rhr') {
+    if (s.sport) {
       const recent = nightsKnown.slice(-BASELINE_NIGHTS - OLDER).map((d, i, list) => [loads[d.date], past[past.length - list.length + i]]);
       const unit = Math.max(swing(past.slice(-BASELINE_NIGHTS), s.typical), s.least) * s.direction;
       strain = strainOf(recent.map(([x, v]) => [x, v / unit])) * unit;
       past = past.map((v, i) => v - strain * loads[nightsKnown[i].date]);
     }
-    const typical = normal(past, BASELINE_NIGHTS) + strain * loads[today.date];
-    const z = (s.direction * (scale(value) - typical)) / Math.max(swing(past.slice(-BASELINE_NIGHTS), s.typical), s.least);
-    components.push({ signal, value, typical: s.log ? Math.exp(typical) : typical, z, score: scoreOf(z), sport: strain !== 0 && loads[today.date] > 0.3 });
+    const taken = strain * loads[today.date];
+    const typical = (s.room ? normalInRoom : normal)(past, BASELINE_NIGHTS) + taken;
+    const usual = Math.max(swing(past.slice(-BASELINE_NIGHTS), s.typical), s.least);
+    const z = (s.direction * (scale(value) - typical)) / usual;
+    components.push({ signal, value, typical: s.log ? Math.exp(typical) : typical, z, score: scoreOf(z), sport: Math.abs(taken) > 0.1 * usual });
   }
   // Sleep, breathing and temperature alone say too little about stress.
   if (!components.some((c) => c.signal === 'hrv' || c.signal === 'rhr')) {
@@ -426,7 +432,7 @@ function nightScore(today, history, performance, mix, loads) {
 
 /**
  * Whether skin temperature, breathing and resting pulse were all up by a usual swing, which fits
- * an illness better than stress. On ordinary nights that happens about once in 60.
+ * an illness better than stress. On ordinary nights that happens once in 60 at most.
  */
 const looksSick = (components) => ['temp', 'resp', 'rhr'].every((signal) => components.find((c) => c.signal === signal)?.z >= SICK);
 
@@ -439,12 +445,7 @@ export function nightValue(day, signal) {
 /** What one signal was in a night, what is usual, and its stress score. */
 export function nightReading(days, key, signal, components = []) {
   const part = components.find((c) => c.signal === signal) ?? null;
-  let usual = part?.typical ?? null;
-  // Sleep is scored as a share of what was needed, but hours say more.
-  if (part && signal === 'sleep') {
-    usual = normal(Object.keys(days).filter((k) => k < key).sort().map((k) => nightValue(days[k], signal)).filter((v) => v != null), BASELINE_NIGHTS);
-  }
-  return { value: nightValue(days[key], signal), usual, score: part?.score ?? null, part };
+  return { value: nightValue(days[key], signal), usual: part?.typical ?? null, score: part?.score ?? null, part };
 }
 
 function daytimeScore(day, earlier) {

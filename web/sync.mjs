@@ -116,10 +116,13 @@ async function stepTotals(api, today) {
   const json = await get(api, `${API}steps/dataPoints:dailyRollUp`, { range: { start: date(addDays(today, -(STEP_DAYS - 1))), end: date(addDays(today, 1)) }, windowSizeDays: 1, pageSize: STEP_DAYS });
   return (json.rollupDataPoints ?? []).map((p) => [dateKey(p.civilStartTime?.date), number(p.steps?.countSum)]).filter(([k, v]) => k && v != null);
 }
-async function daily(api, payload, value, from, to) {
+/** One value a day, as [day, value]. What `fits` refuses becomes null, which also removes an earlier value. */
+async function daily(api, payload, value, from, to, fits = () => true) {
   const all = await points(api, payload, 'date', from, to);
-  return all.map((p) => [dateKey(p.date), number(p[value])]).filter(([k, v]) => k && v != null);
+  return all.map((p) => [dateKey(p.date), fits(p) ? number(p[value]) : null, !fits(p)]).filter(([k, v, refused]) => k && (v != null || refused));
 }
+/** Without sleep, Google goes by the hours awake. That is some beats higher, so it can't be compared with other nights. */
+const withSleep = (p) => p.dailyRestingHeartRateMetadata?.calculationMethod !== 'ONLY_WITH_AWAKE_DATA';
 
 export function parseSleep(p) {
   const start = Date.parse(p.interval?.startTime);
@@ -188,7 +191,7 @@ export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS,
       if (!rows.length) rows = await daily(api, 'dailyHeartRateVariability', 'averageHeartRateVariabilityMilliseconds', first, tomorrow);
       store('hrv', rows);
     });
-    await step('resting heart rate', async () => store('rhr', await daily(api, 'dailyRestingHeartRate', 'beatsPerMinute', first, tomorrow)));
+    await step('resting heart rate', async () => store('rhr', await daily(api, 'dailyRestingHeartRate', 'beatsPerMinute', first, tomorrow, withSleep)));
     await step('breathing rate', async () => store('resp', await daily(api, 'dailyRespiratoryRate', 'breathsPerMinute', first, tomorrow)));
     await step('skin temperature', async () => store('temp', await daily(api, 'dailySleepTemperatureDerivations', 'nightlyTemperatureCelsius', first, tomorrow)));
     if (fitness) {

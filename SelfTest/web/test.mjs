@@ -1,6 +1,6 @@
 // The stress scoring, a sync against a fake Google Health API and the sign-in. The screens are in
 // screens-test.mjs, and accuracy.mjs measures how accurate the scores are. Run: node SelfTest/web/test.mjs
-import { SIGNALS, addDays, agreement, analyze, combine, dayKey, dayOf, dayStart, heartMinutes, measuredAt, momentAt, normal, readDay, scoreOf, sitting, strainOf, swing, wakingDay } from '../../web/engine.mjs';
+import { SIGNALS, addDays, agreement, analyze, combine, dayKey, dayOf, dayStart, heartMinutes, levelOf, mean, measuredAt, momentAt, normal, readDay, scoreOf, sitting, strainOf, swing, wakingDay } from '../../web/engine.mjs';
 import { AGE_DAYS, AGE_WEEKS, NEED, fitnessAge, fitnessTrend, learnMix, typicalFitness } from '../../web/personal.mjs';
 import { fake, fakeHealth } from './fake-health.mjs';
 
@@ -208,6 +208,50 @@ check(learnMix(some.map((c) => ({ ...c, level: 5 })), theirs).have.calm === 0 &&
 check(learnMix([...some, ...some.map((c) => ({ ...c, t: c.t + M }))], theirs).have.checkIns === some.length, 'Tapping again within minutes counts once');
 check(learnMix(some, {}).have.checkIns === 0, 'Check-ins without measurements do not count');
 
+// MARK: Levels
+
+check([14, 25, 26, 50, 74, 75, 84, 85].map(levelOf).join() === 'low,low,usual,usual,usual,raised,raised,high' && levelOf(scoreOf(0.95)) === 'usual' && levelOf(scoreOf(1.01)) === 'raised' && levelOf(scoreOf(-1.01)) === 'low', 'Raised and calm start one usual swing from the normal');
+
+// MARK: Resting pulse
+
+{
+  // Invented nights around 62 bpm, in whole beats as from Google.
+  const last = (bpm) => {
+    const all = Object.fromEntries(list(41, (i) => { const date = addDays('2026-01-01', i); const start = dayStart(date); return [date, { date, hrv: 50 + (i * 7) % 5, rhr: i === 40 ? bpm : 61 + (i * 5) % 3, workouts: [], rest: [], sleeps: [{ start, end: start + 7 * H, asleep: 420, main: true }] }]; }));
+    return analyze(all)[addDays('2026-01-01', 40)].night.components.find((c) => c.signal === 'rhr');
+  };
+  const levels = [58, 61, 62, 63, 66].map((bpm) => levelOf(last(bpm).score));
+  check(levels.join() === 'low,usual,usual,usual,high' && near(last(62).typical, 62, 0.1), `One beat more or less is usual, four are not (${levels.join(', ')})`);
+}
+
+// MARK: Skin temperature
+
+{
+  // Invented nights. `temp(i)` is the skin temperature, `load(i)` the exercise of that day.
+  const skin = (n, temp, load = () => 0) => {
+    const all = Object.fromEntries(list(n, (i) => {
+      const date = addDays('2026-01-01', i);
+      const start = dayStart(date);
+      return [date, { date, hrv: 50 + (i * 7) % 5, rhr: 58 + (i * 5) % 3, resp: 15 + (i % 3) / 4, temp: temp(i), workouts: [], sport: load(i) ? [{ start: start + 18 * H, end: start + 19 * H, until: start + 20 * H, load: load(i) }] : [], sleeps: [{ start, end: start + 7 * H, asleep: 420, main: true }], rest: [] }];
+    }));
+    const results = analyze(all);
+    return Object.keys(all).sort().map((k) => ({ sick: results[k].night.sick, ...results[k].night.components.find((c) => c.signal === 'temp') }));
+  };
+  const warm = (c) => ['raised', 'high'].includes(levelOf(c.score));
+  const wave = (i) => ((i * 7) % 10 - 4.5) / 18; // up to 0.25 °C either way
+  const first = skin(6, (i) => [34.0, 34.2, 32.9, 34.1, 34.3, 34.35][i])[5];
+  check(near(first.typical, 34.1, 1e-9) && !warm(first), `One cold night does not make the next one warm (${first.score.toFixed(0)})`);
+  const ordinary = skin(60, (i) => 34 + wave(i)).slice(5);
+  check(ordinary.every((c) => levelOf(c.score) === 'usual'), `Small swings from the room count as usual (${Math.min(...ordinary.map((c) => c.score)).toFixed(0)} to ${Math.max(...ordinary.map((c) => c.score)).toFixed(0)})`);
+  const heated = skin(130, (i) => 34 + wave(i) + (i >= 90 ? 0.8 : 0));
+  check(warm(heated[95]) && !heated.slice(108).some(warm) && near(heated[129].typical, 34.8, 0.1), `When the heating comes on, the usual follows within weeks (warm for ${heated.slice(90).filter(warm).length} nights)`);
+  const fever = skin(61, (i) => 34 + (i === 60 ? 1 : wave(i)))[60];
+  check(warm(fever) && fever.z > 2, `One degree more still shows (${fever.score.toFixed(0)})`);
+  const tennis = (does) => skin(61, (i) => 34 + wave(i) + (i && (i - 1) % 3 === 0 ? does : 0), (i) => (i % 3 === 0 ? 100 : 0)).filter((c, i) => i > 30 && (i - 1) % 3 === 0);
+  const [does, nothing] = [tennis(0.4), tennis(0)];
+  check(does.every((c) => c.sport) && mean(does.map((c) => c.z)) < 0.45 && Math.abs(mean(nothing.map((c) => c.z))) < 0.35, `What matches do to the skin the night after is learned and taken out (${mean(does.map((c) => c.z)).toFixed(2)} and ${mean(nothing.map((c) => c.z)).toFixed(2)} swings)`);
+}
+
 // MARK: Fitness age
 
 const TODAY = '2026-06-30';
@@ -232,6 +276,11 @@ const withFitness = ageOf({ rhr: 74, vo2: 45.2, steps: 6800, sleep: 7 }, thirty)
 check(bare.parts.length === 3 && near(bare.delta, 2 * withFitness.delta, 0.05), 'Without a cardio fitness value, the pulse counts fully');
 check(ageOf({ rhr: 64 , sleep: 7 }, thirty, AGE_DAYS - 1).status === 'learning' && ageOf({ rhr: 64, sleep: 7 }, thirty, AGE_DAYS).early === true, `First estimate after ${AGE_DAYS} days, marked as early`);
 check(fitnessAge({}, { age: '' }).status === 'profile' && fitnessAge({}, thirty).status === 'learning' && ageOf({ rhr: 60, sleep: 7 }, { age: 16 }).status === 'young', 'Missing age, no data and under 18 are handled');
+const partOf = (key, v, age) => ageOf({ rhr: 64, steps: 6800, sleep: 7, ...v }, { age, sex: 'male' }).parts.find((p) => p.key === key).years;
+check([6.5, 7, 8.2, 9].every((sleep) => partOf('sleep', { sleep }, 22) === 0) && partOf('sleep', { sleep: 9.5 }, 22) > 0 && partOf('sleep', { sleep: 6 }, 22) > 0 && partOf('sleep', { sleep: 8.5 }, 70) > 0, 'Sleep within the recommended hours never makes anyone older');
+check(partOf('steps', { steps: 10000 }, 40) === partOf('steps', { steps: 20000 }, 40) && partOf('steps', { steps: 8000 }, 70) === partOf('steps', { steps: 20000 }, 70) && partOf('steps', { steps: 8000 }, 40) > partOf('steps', { steps: 10000 }, 40), 'More steps help until the studies level off');
+const young = ageOf({ rhr: 45, vo2: 60, steps: 15000, sleep: 8 }, { age: '20', sex: 'male' });
+check(young.age === 18 && young.delta === -2 && ageOf({ rhr: 45, vo2: 60, steps: 15000, sleep: 8 }, { age: '40', sex: 'male' }).age < 35, 'The fitness age never goes below 18');
 const napping = life(30, { rhr: 64, sleep: 5.5 });
 for (const d of Object.values(napping)) d.sleeps.push({ start: dayStart(d.date) + 13 * H, end: dayStart(d.date) + 14.2 * H, asleep: 66 });
 check(near(fitnessAge(napping, thirty, TODAY).parts.find((p) => p.key === 'sleep').value, 6.6, 1e-9), 'Naps count as sleep');
@@ -380,6 +429,16 @@ check(Date.now() - Date.parse(reload) < 93 * M, 'Only the missing 90 minutes are
   await sync(later, 187, () => {}, api);
   check(later[day3].rest && !later[day3].final, 'If Google has a problem, they are asked for again next time');
   fake.still = 200;
+
+  // A night without the band: Google then goes by the hours awake.
+  const [awake, slept] = [structuredClone(fast), fast[addDays(today, -2)].rhr];
+  fake.awake = [2, 6];
+  await sync(awake, 187, () => {}, api);
+  const compared = analyze(awake)[addDays(today, -2)].night.components;
+  check(slept > 50 && awake[addDays(today, -2)].rhr === null && !compared.some((c) => c.signal === 'rhr') && fitnessAge(awake, { age: '30', sex: 'male' }).parts.find((p) => p.key === 'pulse').value < 60, 'A resting pulse without sleep is not compared with other nights');
+  fake.awake = [];
+  await sync(awake, 187, () => {}, api);
+  check(awake[addDays(today, -2)].rhr === slept, 'Once the sleep has arrived, it counts again');
 
   // Steps that a phone or band sends late still reach days that were finished long ago.
   calls.length = 0;

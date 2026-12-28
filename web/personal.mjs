@@ -1,7 +1,7 @@
 // What the tracker learns about one person: how to mix the body signals into the
 // stress score, and an estimated fitness age. Runs on the phone, like everything else.
 
-import { SIGNALS, addDays, combine, dayKey, mean, momentAt, nightValue, percentile, swingOfSum } from './engine.mjs';
+import { SIGNALS, addDays, combine, dayKey, mean, momentAt, nightValue, percentile, sleepRange, swingOfSum } from './engine.mjs';
 
 // MARK: Personal mix
 //
@@ -147,11 +147,16 @@ export function ageOn(birthday, day) {
 //   Resting pulse   9% higher risk per 10 bpm (Zhang 2016, 1.2 million people).
 //                   Typical value: 65.5 in 92,457 Fitbit users (Quer 2020). The paper only
 //                   prints ranges per sex, 2.5 bpm apart, so the split below is worked out.
-//   Steps           Risk by steps per day (Paluch 2022, 15 studies). Typical value: halfway
-//                   between the two middle quarters of the people studied.
+//   Steps           Risk by steps per day (Paluch 2022, 15 studies). It levels off at 8,000 to
+//                   10,000, from age 60 at 6,000 to 8,000. Typical value: halfway between the
+//                   two middle quarters of the people studied.
 //   Sleep           6% higher risk per hour under 7, 13% per hour over (Yin 2017). Naps count.
+//                   What experts recommend at an age never counts as too long (Hirshkowitz 2015).
 // Judgement calls: overlapping signals count half (see below), each part is limited to 6
-// years, and measured sleep has some slack because the studies asked people instead.
+// years, and measured sleep has some slack because the studies asked people instead, who say
+// about 0.8 h more (Lauderdale 2008). The risk only doubles like that from about 30 on, so before
+// that it is a comparison with others of the same age. It never goes below 18, as nothing in the
+// studies says what that would mean.
 // Heart rate variability is left out: there is no reliable table of what is typical by
 // age on a Fitbit.
 
@@ -162,6 +167,8 @@ const FITNESS = { male: [48.0, 42.4, 37.8, 32.6, 28.2, 24.4], female: [37.6, 30.
 const PULSE = { male: 64, female: 66.4 };
 const STEPS = [[3553, 1], [5801, 0.6], [7842, 0.55], [10901, 0.47]];
 const AVERAGE_STEPS = 6800;
+export const enoughSteps = (age) => (age < 60 ? 10_000 : 8000);
+export const YOUNGEST = 18;
 const AGE_WINDOW = 30;
 export const AGE_DAYS = 7; // first estimate
 export const AGE_SETTLED = 21;
@@ -185,7 +192,7 @@ export const typicalFitness = (age, sex) => forSex(FITNESS, sex, (list) => betwe
 export function fitnessAge(days, profile, today = dayKey(Date.now())) {
   const age = Number(profile.age);
   if (!(age >= 1 && age <= 110)) return { status: 'profile' };
-  if (age < 18) return { status: 'young' };
+  if (age < YOUNGEST) return { status: 'young' };
 
   // Today is unfinished, so its steps don't count yet.
   const from = addDays(today, -(AGE_WINDOW - 1));
@@ -214,13 +221,14 @@ export function fitnessAge(days, profile, today = dayKey(Date.now())) {
   if (steps.length >= 5) {
     // Active people are fitter as well, so steps count half.
     const value = mean(steps);
-    add('steps', value, AVERAGE_STEPS, years(between(value, STEPS) / between(AVERAGE_STEPS, STEPS)) * 0.5);
+    add('steps', value, AVERAGE_STEPS, years(between(Math.min(value, enoughSteps(age)), STEPS) / between(AVERAGE_STEPS, STEPS)) * 0.5);
   }
   if (sleep.length >= 5) {
     const value = mean(sleep);
-    add('sleep', value, 7, value < 6.5 ? (6.5 - value) * years(1.06) : value > 8 ? Math.min((value - 8) * years(1.13), 1.5) : 0);
+    const longest = sleepRange(age)[1];
+    add('sleep', value, 7, value < 6.5 ? (6.5 - value) * years(1.06) : value > longest ? Math.min((value - longest) * years(1.13), 1.5) : 0);
   }
-  const delta = parts.reduce((a, p) => a + p.years, 0);
+  const delta = Math.max(parts.reduce((a, p) => a + p.years, 0), YOUNGEST - age);
   const early = pulse.length < AGE_SETTLED;
   // A rough margin: the studies' own uncertainty for each part, and more in the first weeks.
   const range = Math.sqrt(1.5 ** 2 + parts.reduce((a, p) => a + (0.4 * p.years) ** 2, 0)) * (early ? 1.5 : 1);
