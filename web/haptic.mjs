@@ -48,19 +48,21 @@ export function tapTicks() {
 
 export function haptics(host) {
   const input = hidden();
-  if (!input) return { ready: () => false, down() {}, step: buzz, up() {}, leave() {} };
+  if (!input) return { holds: () => false, ready: () => false, down() {}, step: buzz, up() {}, leave() {} };
   input.className = 'ticker';
   host.append(input);
 
   let landed = 0;
+  let held = false; // the finger landed on the switch, not on the chart below it
   let on = false; // the side of the switch that the finger is on
   // Reading the width makes the new place count for the touch that is being handled.
   const place = () => { input.style.transform = `translateX(${on ? -AWAY : AWAY}px)`; void input.offsetWidth; };
-  const ready = () => performance.now() - landed > HOLD;
+  const ready = () => held && performance.now() - landed > HOLD;
   return {
     /** From now on the switch needs the touch moves itself, so they must not be prevented. */
     ready,
-    down() { landed = performance.now(); on = input.checked; place(); },
+    holds: () => held,
+    down(target) { held = target === input; if (!held) return; landed = performance.now(); on = input.checked; place(); },
     step() { if (ready()) { on = !on; place(); } },
     up() { input.style.transform = ''; },
     /** The finger scrolls the page: without a box the switch lets go and does not tick. */

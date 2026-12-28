@@ -58,11 +58,15 @@ All notable changes to this project are documented here. The format is based on
   behind. The heart and lungs move as drawings of their own, and the background fades through a layer of its own, so the
   rest of the page isn't painted again for them. A sliding finger changes only the parts of a chart that differ, and after
   a sync only the days from the first change on are scored again.
+  - Taps that come in faster than the page can be drawn all count, but only what they lead to is drawn.
+  - A finger that lands on a chart while the page still moves scrolls it like anywhere else. Before, the page could move
+    twice as far as the finger, and a swipe from a chart could roll on several times too far.
+  - Updates wait until the page stands still.
   - The areas to tap on the body lie where the organs are. On the fitness page they were too far right.
 - **One line for the normal** in every chart: "Day by day" and Bedtime show it as the dotted line of the stress score,
   before it was a gray band, and a legend names it instead of a sentence.
   - It is called "Normal" now, on the page as well as in the verdicts, before "Your normal".
-  - "Through the day" writes times as 6:00 PM - 6:45 PM, and what was logged is behind a row that opens.
+  - "Through the day" writes times as 6:00 PM - 6:45 PM, and what was logged is behind a row that opens. Exercise is called "Activity".
   - No doubled full stop after a time where the phone writes "3 p.m.".
 - **Caffeine**, a card on the home page while any is left: how many mg are in the body now, how
   fast that falls, the whole day as a chart to slide along, and how much will be left at the usual bedtime.

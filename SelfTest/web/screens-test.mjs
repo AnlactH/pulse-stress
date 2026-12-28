@@ -173,9 +173,9 @@ check(placed.every(Boolean) && over(shows(sample(), { tab: 'body' }), 306 - 306 
   const picked = addDays(TODAY, -4);
   const drawn = shows(s, { picked });
   const told = [48, 50, 51].map((column) => pin(screen(s, { picked }), column).title);
-  const line = drawn.match(/Left out as exercise:<\/span>([^<]*)/)?.[1] ?? '';
+  const line = drawn.match(/Activity:<\/span>([^<]*)/)?.[1] ?? '';
   check(/^ Tennis (6:00|18:00)[^-]* - (6:4\d|18:4\d)[^-]*\.$/.test(line) && told[0] === 'Tennis' && told[2] === 'Settling' && drawn.includes('height="87" rx="4"'), `The day chart shows exercise and names it (${line.trim()} ${told.join(', ')})`);
-  check(!shows(s, { picked: addDays(TODAY, -5) }).includes('Left out as exercise'), 'Days without exercise say nothing about it');
+  check(!shows(s, { picked: addDays(TODAY, -5) }).includes('Activity:'), 'Days without exercise say nothing about it');
   const odd = sample();
   odd.days[picked].sport = [{ start: dayStart(picked) + 9 * 3_600_000, end: dayStart(picked) + 10 * 3_600_000, until: dayStart(picked) + 11 * 3_600_000, name: '<b>x', load: 50 }];
   check(shows(odd, { picked }).includes("&#60;b") && !shows(odd, { picked }).includes("<b>x"), 'Names from Google can’t add code to the page');
@@ -199,6 +199,7 @@ check(placed.every(Boolean) && over(shows(sample(), { tab: 'body' }), 306 - 306 
 const spots = Array.from({ length: 72 }, (_, i) => pin(screen(sample()), i));
 check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > spots[i - 1].line && p.label >= spots[i - 1].label))), 'The marker on the day chart moves evenly and its label stays inside');
 
+const css = readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8');
 // The vibration, with the rules of WebKit's switch: following starts 200 ms after the finger
 // lands, and it ticks each time the finger is on another side of the switch's middle.
 {
@@ -216,7 +217,7 @@ check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > 
   const slide = (checked, ms) => {
     box.checked = checked;
     const feel = haptics({ append() {} });
-    feel.down();
+    feel.down(box);
     const landed = clock;
     let [side, steps, ticks] = [null, 0, 0];
     while (clock < landed + ms) {
@@ -229,11 +230,38 @@ check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > 
   };
   check(slide(false, 900) && slide(true, 940), 'Each step of a slide gives one vibration on an iPhone');
   const feel = haptics({ append() {} });
-  feel.down();
+  feel.down({}); // a finger that lands while the page moves goes through to the chart
+  clock += 400;
+  const free = !feel.holds() && !feel.ready();
+  feel.down(box);
+  check(free && feel.holds() && css.includes('\n[data-rolling] .ticker { pointer-events: none; }'), 'While the page moves, a finger on a chart belongs to the browser');
   feel.leave();
   const gone = box.style.display === 'none';
   later.splice(0).forEach((run) => run());
   check(gone && box.style.display === '' && box.style.transform === '', 'Scrolling the page over the chart gives none');
+  // Scrolling from a chart: as far as the finger, never on top of the browser, and with an even speed at the end.
+  {
+    const { speedOf, swipe } = await import('../../web/swipe.mjs');
+    let queue = [];
+    Object.assign(globalThis, { scrollY: 500, scrollBy: (_, by) => { globalThis.scrollY += by; }, requestAnimationFrame: (run) => queue.push(run) });
+    const drag = (browser, times) => {
+      globalThis.scrollY = 500; queue = [];
+      const finger = swipe({ clientY: 600, timeStamp: 0 });
+      times.forEach((t, i) => { globalThis.scrollY += browser; finger.move({ clientY: 590 - i * 10, timeStamp: t }); });
+      const moved = scrollY - 500;
+      finger.end({ timeStamp: times.at(-1) + 5 });
+      let [now, turns] = [clock, 0];
+      while (queue.length && turns++ < 500) queue.shift()(now += turns === 9 ? 900 : 16); // with one long hitch
+      return [moved, scrollY - 500 - moved];
+    };
+    const even = Array.from({ length: 30 }, (_, i) => (i + 1) * 16);
+    const bunched = even.map((t, i) => even[Math.floor(i / 3) * 3 + 2] ?? t);
+    const [alone, both, jumpy] = [drag(0, even), drag(10, even), drag(0, bunched)];
+    check(alone[0] === 300 && both[0] === 300 && both[1] === 0, `A finger moves the page as far as itself, also when the browser scrolls (${alone[0]} and ${both[0]} of 300 px)`);
+    check(alone[1] > 120 && alone[1] < 260 && Math.abs(jumpy[1] / alone[1] - 1) < 0.3, `It rolls on alike when moves come in bunches (${Math.round(alone[1])} and ${Math.round(jumpy[1])} px)`);
+    check(speedOf([[0, 600], [0, 500]]) === 5 && speedOf([[0, 0], [100, 50]]) === -0.5, 'No swipe is faster than a finger can flick');
+    for (const name of ['scrollY', 'scrollBy', 'requestAnimationFrame']) delete globalThis[name];
+  }
   // A tap: every control gets a label for the one hidden switch, except those that are off.
   const { TICK, tapTicks } = await import('../../web/haptic.mjs');
   const made = [];
@@ -247,7 +275,6 @@ check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > 
   delete globalThis.document;
   delete globalThis.HTMLInputElement;
 }
-const css = readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8');
 {
   // While a finger slides, a chart's card is drawn alone and has to be the one on the page.
   const s = screen(sample());
@@ -269,7 +296,7 @@ const drawn = readFileSync(new URL('../../web/screens.mjs', import.meta.url), 'u
   check(figures.every((html) => apart(html) === 2 && !/<g[^>]*(beat|breath)/.test(html)) && /\.beat, \.breath \{ will-change: transform;/.test(css), 'The heart and lungs move as drawings of their own');
   check(figures.every((html) => html.startsWith('<div class="figure" aria-hidden="true"><div><svg class="person"')) && css.includes('\n.figure > div { position: relative; width: max-content; }') && css.includes('\n.figure .over { position: absolute; top: 0; left: 0;'), 'They and the areas to tap lie on the figure, however much room it has');
   check(/\n\.pin \{[^}]*will-change: transform; \}/.test(css), 'The marker is under the finger at once, it does not glide after it');
-  check(!/\nbody \{[^}]*transition/.test(css) && !css.includes('@property') && /\n\.veil \{[^}]*animation: unveil/.test(css) && /@keyframes unveil \{ from \{ opacity: 0; \} \}/.test(css), 'The background fades by a veil over it, not by painting the page again and again');
+  check(!/\nbody \{[^}]*(transition|--glow)/.test(css) && css.includes('\n.ground, .veil {') && !css.includes('@property') && /\n\.veil \{[^}]*animation: unveil/.test(css) && /@keyframes unveil \{ from \{ opacity: 0; \} \}/.test(css), 'The background fades by a veil over it, not by painting the page again and again');
   // What is normal is the same dotted line with the same legend on every chart.
   const dotted = (html) => (html.match(/<line x1="0" x2="306"[^>]*>/g) ?? []).map((line) => line.replace(/y[12]="[^"]*"/g, ''));
   const lines = [SLIDES.day(screen(sample())), ...['stress', 'hrv', 'rhr', 'sleep'].map((metric) => SLIDES.pick(screen(sample(), { metric }))), SLIDES.bed(screen(sample()))].map(dotted);

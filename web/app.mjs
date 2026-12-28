@@ -7,6 +7,7 @@ import { DRINKS, amountFor, asDrink } from './habits.mjs';
 import { glow } from './draw.mjs';
 import { TICK, haptics, tapTicks } from './haptic.mjs';
 import { pack, unpack } from './move.mjs';
+import { stopGliding, swipe } from './swipe.mjs';
 import { MARKERS, SLIDES, ageNote, caffeineCard, daysAgo, esc, mood, page, reminder, welcome, whichDay } from './screens.mjs';
 
 const STORE = 'pulse-stress.data';
@@ -60,25 +61,39 @@ let drawn = '';
 let drawnOn = today();
 const stored = () => snapshot() + localStorage.getItem(STORE);
 
-let tinted = '';
-/** Fades the background to other colors. Only a veil gets more solid, so the page itself is not painted again for each step. */
+const ground = document.createElement('div');
+ground.className = 'ground';
+document.body.prepend(ground);
+let shown = ''; // the colors of the background
+let wanted = '';
+let fading = false;
+/**
+ * Fades the background to other colors. A veil with them gets more solid over the old ones, so the page itself is not
+ * painted again for each step. There is one veil at a time, as each is as large as the page: whoever goes through the
+ * days quickly sees the colors of the last one. They are not on the body, or everything in it would be styled again.
+ */
 function tint([light, deep]) {
-  const colors = `--glow: ${light}; --glow-deep: ${deep}`;
-  if (colors === tinted) return;
-  const settled = () => { document.body.style.cssText = colors; };
-  if (tinted) {
-    const veil = document.createElement('div');
-    veil.className = 'veil';
-    veil.style.cssText = colors;
-    document.body.append(veil);
-    setTimeout(() => { settled(); veil.remove(); }, 750);
-  } else settled();
-  tinted = colors;
+  wanted = `--glow: ${light}; --glow-deep: ${deep}`;
+  if (!fading) fade();
+}
+function fade() {
+  if (wanted === shown) return;
+  const colors = wanted;
+  const settle = () => { ground.style.cssText = shown = colors; };
+  if (!shown) { settle(); return; }
+  fading = true;
+  const veil = document.createElement('div');
+  veil.className = 'veil';
+  veil.style.cssText = colors;
+  document.body.append(veil);
+  setTimeout(() => { settle(); veil.remove(); fading = false; fade(); }, 750);
 }
 
 /** @param keep keep what is being typed, for updates that the user did not ask for */
 function render({ keep = false } = {}) {
-  if (keep && sliding) { waiting = true; return; } // not under a finger
+  if (tapping) { planned = { keep: keep && (planned?.keep ?? true) }; return; } // see tap()
+  if (keep && (sliding || rolling)) { waiting = true; return; } // not under a finger, nor while the page moves
+  planned = null;
   sliding = waiting = false;
   delete document.body.dataset.sliding;
   drawn = stored();
@@ -98,7 +113,10 @@ function render({ keep = false } = {}) {
 }
 function tell(text) { note = text; render(); scrollTo({ top: 0 }); }
 
+let tapping = false; // a tap is being handled
+let planned = null; // how to draw the page once the taps are through
 let sliding = false; // a finger is on a chart
+let rolling = false; // the page is moving
 let waiting = false; // an update that came in meanwhile
 const seen = {}; // where the marker of each chart was left
 
@@ -205,7 +223,7 @@ function slide(host, { move, hover = false, alone = false }) {
     if (event.pointerType !== 'touch') { host.setPointerCapture(event.pointerId); step(event); return; }
     if (finger) return;
     sliding = true;
-    finger = { id: event.pointerId, x: event.clientX, y: event.clientY, last: event.clientY, at: event.timeStamp, speed: 0, way: null, box: host.getBoundingClientRect() };
+    finger = { id: event.pointerId, x: event.clientX, y: event.clientY, way: null, box: host.getBoundingClientRect(), swipe: null };
   };
   host.onpointermove = (event) => {
     if (event.pointerType !== 'touch') { if (hover || event.buttons) step(event); return; }
@@ -213,27 +231,20 @@ function slide(host, { move, hover = false, alone = false }) {
     const [dx, dy] = [Math.abs(event.clientX - finger.x), Math.abs(event.clientY - finger.y)];
     if (!finger.way && Math.max(dx, dy) >= 4) {
       finger.way = dx >= dy ? 'along' : 'page';
-      if (finger.way === 'page') feel.leave();
+      if (finger.way === 'page') { if (feel.holds()) finger.swipe = swipe(event); feel.leave(); }
       else document.body.dataset.sliding = '';
     }
     if (finger.way === 'along') { if (step(event)) feel.step(); }
-    // The browser scrolls and cancels the touch before this. If it doesn't, scroll for it.
-    else if (finger.way === 'page' && dy > 24) {
-      const by = finger.last - event.clientY;
-      finger.speed = by / Math.max(event.timeStamp - finger.at, 1);
-      scrollBy(0, by);
-    }
-    finger.last = event.clientY;
-    finger.at = event.timeStamp;
+    else finger.swipe?.move(event);
   };
   host.onpointerup = host.onpointercancel = (event) => {
     if (event.pointerType !== 'touch') { settle(); return; }
     if (event.pointerId !== finger?.id) return;
-    const { way, speed, at } = finger;
+    const { way, swipe } = finger;
     if (event.type === 'pointercancel') feel.leave();
     else {
       if (!way) { if (step(event)) feel.step(); }
-      if (way === 'page' && event.timeStamp - at < 50) glide(speed);
+      swipe?.end(event);
       feel.up();
     }
     finger = null;
@@ -241,23 +252,25 @@ function slide(host, { move, hover = false, alone = false }) {
     delete document.body.dataset.sliding;
     settle();
   };
-  host.addEventListener('touchstart', () => feel.down(), { passive: true }); // now the touch belongs to the switch
+  host.addEventListener('touchstart', (event) => feel.down(event.target), { passive: true }); // now the touch belongs to the switch
   // Once the finger slides, the page stays still. The switch takes care of that itself when it is ready.
   host.addEventListener('touchmove', (event) => { if (finger?.way === 'along' && !feel.ready() && event.cancelable) event.preventDefault(); }, { passive: false });
 }
 
-let gliding = 0;
-/** The page rolls on after a swipe that it had to scroll by itself, and stops at the next touch. */
-function glide(speed) {
-  let before = performance.now();
-  const roll = (now) => {
-    scrollBy(0, speed * (now - before));
-    speed *= 0.997 ** (now - before);
-    before = now;
-    gliding = Math.abs(speed) > 0.03 ? requestAnimationFrame(roll) : 0;
-  };
-  gliding = requestAnimationFrame(roll);
-}
+let still = 0;
+/**
+ * While the page moves, the switches let go of the charts. A finger that lands then belongs to the browser, which
+ * scrolls more smoothly than a script can. Updates wait until the page stands still.
+ */
+addEventListener('scroll', () => {
+  if (!rolling) { rolling = true; document.body.dataset.rolling = ''; }
+  clearTimeout(still);
+  still = setTimeout(() => {
+    rolling = false;
+    delete document.body.dataset.rolling;
+    if (waiting && !sliding) render({ keep: true });
+  }, 150);
+}, { passive: true });
 
 // MARK: Actions
 
@@ -366,7 +379,7 @@ const actions = {
     ui.sheet = !ui.sheet;
     ui.saved = null;
     render();
-    document.querySelector(ui.sheet ? '.sheet [aria-pressed=true]' : '.add')?.focus({ preventScroll: true });
+    refocus = () => document.querySelector(ui.sheet ? '.sheet [aria-pressed=true]' : '.add');
   },
   undo() {
     const last = data.checkIns.findLastIndex((c) => (ui.saved ? c.t === ui.saved : dayOf(c.t, data.days) === today()));
@@ -477,15 +490,22 @@ const ANY = Object.keys(taps).map((name) => `[data-${name}]`).join();
 const ticks = tapTicks();
 const COPIES = ['copySecret', 'copyData']; // the browser only allows these during the tap itself
 
+let refocus = null; // finds the control that gets the focus back once the page is drawn again
+function giveFocus() { refocus?.()?.focus({ preventScroll: true }); refocus = null; }
+/** Taps that come in faster than the page can be drawn all count, but only what they lead to is drawn. */
 function tap(event) {
   const target = event.target.closest(ANY);
   if (!target || target.disabled) return;
   const name = Object.keys(taps).find((n) => n in target.dataset);
   const value = target.dataset[name];
   const run = () => {
-    taps[name](value);
-    // The page was drawn again, so give the focus back to the same control.
-    if (name !== 'do') [...app.querySelectorAll(`[data-${name}]`)].find((x) => x.dataset[name] === value && x.tabIndex >= 0)?.focus({ preventScroll: true });
+    refocus = name === 'do' ? null : () => [...app.querySelectorAll(`[data-${name}]`)].find((x) => x.dataset[name] === value && x.tabIndex >= 0);
+    tapping = true;
+    try { taps[name](value); } finally { tapping = false; }
+    if (planned) requestAnimationFrame(() => {
+      if (planned) render(planned);
+      giveFocus();
+    });
   };
   ticks.tap();
   // The label flips the switch after this. Drawn again before that, it would be gone.
@@ -512,9 +532,9 @@ function drankAt(id, value) {
 }
 // The frame around the current control only helps with a keyboard, so a tap takes it away.
 addEventListener('keydown', (event) => { if (event.key === 'Tab' || event.key.startsWith('Arrow')) document.body.dataset.keys = ''; }, true);
-addEventListener('pointerdown', () => { delete document.body.dataset.keys; cancelAnimationFrame(gliding); }, true);
+addEventListener('pointerdown', () => { delete document.body.dataset.keys; stopGliding(); }, true);
 app.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && ui.sheet) actions.sheet();
+  if (event.key === 'Escape' && ui.sheet) { actions.sheet(); giveFocus(); }
   else if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('rect[tabindex]')) { event.preventDefault(); tap(event); }
 });
 
@@ -548,7 +568,7 @@ function resume(opened) {
 /** What is left of the caffeine changes by the minute, so its card is drawn again while it is there. */
 function freshen() {
   const host = app.querySelector('[data-marker="caf"]');
-  if (!host || sliding || document.visibilityState === 'hidden') return;
+  if (!host || sliding || rolling || document.visibilityState === 'hidden') return;
   const s = state();
   const html = caffeineCard(s);
   if (!html) { render({ keep: true }); return; } // all gone, or a new day

@@ -201,7 +201,7 @@ const dayChart = (s) => {
       ${checks.map((at) => `<circle cx="${f1(at)}" cy="131" r="3.4" fill="var(--pick)"/>`).join('')}${labels}</svg>
       ${MARKER}</div>
     <div class="line soft"><span aria-live="polite">Slide across to see any time</span>${checks.length ? '<span class="key"><i class="spot"></i>Check-in</span>' : ''}</div>
-    ${long.length ? `<p>${soft('Unusually high:')} ${stop(list(long))}</p>` : ''}${done.length ? `<p>${soft('Left out as exercise:')} ${stop(list(done.length > 4 ? [...done.slice(0, 3), `${done.length - 3} more`] : done))}</p>` : ''}${drank.length ? folds('logged', s.ui.logged, [['on', 'Logged', plural(drank.length, 'entry', 'entries'), drank.join('')]]) : ''}`);
+    ${long.length ? `<p>${soft('Unusually high:')} ${stop(list(long))}</p>` : ''}${done.length ? `<p>${soft('Activity:')} ${stop(list(done.length > 4 ? [...done.slice(0, 3), `${done.length - 3} more`] : done))}</p>` : ''}${drank.length ? folds('logged', s.ui.logged, [['on', 'Logged', plural(drank.length, 'entry', 'entries'), drank.join('')]]) : ''}`);
 };
 
 /** The line and label at one quarter hour of the day chart. `line` and `label` are places in percent of its width. */
