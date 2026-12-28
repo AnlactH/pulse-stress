@@ -1,7 +1,7 @@
-import { addDays, analyze, dayOf, measuredAt, wakingDay } from './engine.mjs';
+import { addDays, dayOf, measuredAt, wakingDay } from './engine.mjs';
 import { api, finishSignIn, forgetToken, pasteCode, secret, setSecret, signIn, signOut, signedIn, snapshot, staysSignedIn, takeAnswer } from './health.mjs';
 import { sync } from './sync.mjs';
-import { ageOn, learnMix } from './personal.mjs';
+import { ageOn, learnMix, scorer } from './personal.mjs';
 import { demoData } from './demo.mjs';
 import { DRINKS, amountFor, asDrink } from './habits.mjs';
 import { glow } from './draw.mjs';
@@ -22,7 +22,7 @@ const load = () => {
 };
 const freshView = (picked = today()) => ({
   tab: 'today', picked, organ: null, part: null, metric: 'stress', range: 14, pick: null, week: null, cell: null,
-  weight: 'hrv', how: null, study: null, row: null, nights: null, more: null, sheet: false, log: 'feel', amounts: {}, saved: null, // saved: time of the check-in just made
+  weight: 'hrv', how: null, study: null, row: null, nights: null, more: null, logged: null, sheet: false, log: 'feel', amounts: {}, saved: null, // saved: time of the check-in just made
 });
 let data = load();
 let demo = false;
@@ -38,16 +38,17 @@ function save() {
   if (demo) return;
   try { localStorage.setItem(STORE, JSON.stringify(data)); } catch { note = 'This phone is out of storage, so the last change was not saved.'; }
 }
+const scores = { standard: scorer(), tuned: scorer() };
 function compute() {
   data.age = String(ageOn(data.birthday, today()) ?? data.age); // one year older on every birthday
-  standard = analyze(data.days, data.age);
+  standard = scores.standard(data.days, data.age);
   for (const c of data.checkIns) {
     // An earlier result only stays when its day is gone. Otherwise it was during exercise, for example.
     const known = standard[dayOf(c.t, data.days)]?.daytime.windows.length;
     c.score = measuredAt(c.t, standard) ?? (known ? null : c.score ?? null);
   }
   learned = learnMix(data.checkIns, standard);
-  tuned = learned.mix ? analyze(data.days, data.age, learned.mix) : standard;
+  tuned = learned.mix ? scores.tuned(data.days, data.age, learned.mix) : standard;
   results = data.adjust ? tuned : standard;
 }
 const maxHR = () => 208 - 0.7 * (Number(data.age) || 30);
@@ -58,6 +59,22 @@ const state = () => ({ data, results, tuned, standard, learned, demo, busy, note
 let drawn = '';
 let drawnOn = today();
 const stored = () => snapshot() + localStorage.getItem(STORE);
+
+let tinted = '';
+/** Fades the background to other colors. Only a veil gets more solid, so the page itself is not painted again for each step. */
+function tint([light, deep]) {
+  const colors = `--glow: ${light}; --glow-deep: ${deep}`;
+  if (colors === tinted) return;
+  const settled = () => { document.body.style.cssText = colors; };
+  if (tinted) {
+    const veil = document.createElement('div');
+    veil.className = 'veil';
+    veil.style.cssText = colors;
+    document.body.append(veil);
+    setTimeout(() => { settled(); veil.remove(); }, 750);
+  } else settled();
+  tinted = colors;
+}
 
 /** @param keep keep what is being typed, for updates that the user did not ask for */
 function render({ keep = false } = {}) {
@@ -71,9 +88,7 @@ function render({ keep = false } = {}) {
   const active = document.activeElement?.id;
   const s = state();
   const first = !demo && !data.syncedAt && !busy;
-  const [light, deep] = glow(first ? null : mood(s));
-  document.body.style.setProperty('--glow', light);
-  document.body.style.setProperty('--glow-deep', deep);
+  tint(glow(first ? null : mood(s)));
   app.innerHTML = first ? welcome(s) : page(s);
   for (const [id, value] of typed) { const field = document.getElementById(id); if (field) field.value = value; }
   if (keep && active) document.getElementById(active)?.focus({ preventScroll: true });
@@ -117,13 +132,14 @@ function bindMarker(host, s) {
     return true;
   };
   show(left?.column ?? start);
-  slide(host, { move: (x) => show(Math.floor(x * count)), hover: true });
+  slide(host, { move: (x) => show(Math.floor(x * count)), hover: true, alone: true });
   chart.onkeydown = (event) => {
     const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
     if (by) { event.preventDefault(); show(at + by); }
   };
 }
 
+const ALONE = ['week', 'cell']; // nothing but their own card depends on what is picked on these
 /** The other charts: a finger picks what is nearest, and only that card is drawn again until it lifts. */
 function bindChart(host) {
   const name = host.dataset.slide;
@@ -134,6 +150,7 @@ function bindChart(host) {
   });
   let at = null;
   slide(host, {
+    alone: ALONE.includes(name),
     move(x, y) {
       const far = (p) => Math.hypot(p.x - x * width, p.y - y * height);
       const next = spots.reduce((best, p) => (far(p) < far(best) ? p : best)).value;
@@ -156,22 +173,27 @@ function redraw(host, html) {
   for (const node of [...host.parentElement.childNodes]) if (node !== host) node.remove();
   host.before(...card.slice(0, middle));
   host.after(...card.slice(middle + 1));
-  host.querySelector('svg').replaceWith(fresh.querySelector('svg'));
+  // Most of the chart stays the same from step to step, so only the parts that differ are changed.
+  const [old, now] = [host, fresh].map((slider) => slider.querySelector('svg'));
+  const [from, to] = [[...old.children], [...now.children]];
+  if (from.length !== to.length) old.replaceWith(now);
+  else from.forEach((part, i) => { if (!part.isEqualNode(to[i])) part.replaceWith(to[i]); });
 }
 
 /**
  * Sliding along a chart. A sideways finger belongs to the chart, any other scrolls the page.
  * @param o.move shows what is at x and y, both as shares of the chart, and returns whether that is something new
- * @param o.hover a mouse needs no button. The page is drawn only for updates that came in meanwhile
+ * @param o.hover a mouse needs no button
+ * @param o.alone the page is not drawn again when the finger lifts, only for updates that came in meanwhile
  */
-function slide(host, { move, hover = false }) {
+function slide(host, { move, hover = false, alone = false }) {
   const feel = haptics(host);
   let finger = null;
   let changed = false;
   const step = (event) => {
     const box = finger?.box ?? host.getBoundingClientRect();
     const moved = move((event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height);
-    if (moved && !hover) changed = true;
+    if (moved && !alone) changed = true;
     return moved;
   };
   // A little later, as the tap itself still needs the switch. See haptic.mjs
@@ -421,6 +443,7 @@ const taps = {
   row: toggle('row'),
   nights: toggle('nights'),
   more: toggle('more'),
+  logged: toggle('logged'),
   log: choose('log'),
   adjust(value) { data.adjust = value === 'tuned'; compute(); save(); render(); },
   feel(value) {

@@ -40,7 +40,7 @@ function shows(data, view, more) {
   const s = screen(data, view, more);
   const html = page(s) + JSON.stringify(pin(s, 30)) + glow(mood(s));
   drawnScreens++;
-  const at = html.search(/undefined|NaN|null|Infinity|\[object|°F/);
+  const at = html.search(/undefined|NaN|null|Infinity|\[object|°F|[^.]\.\.(?!\.)/);
   const hole = at < 0 ? null : html.slice(Math.max(0, at - 30), at + 20);
   const tags = {};
   for (const [, close, tag] of html.matchAll(/<(\/?)(section|div|button|svg|g|p|span|label|nav)\b/g)) tags[tag] = (tags[tag] ?? 0) + (close ? -1 : 1);
@@ -69,7 +69,7 @@ for (const d of cases) {
 check(wrong.length === 0, `${drawnScreens} screens drawn without holes${wrong.length ? `: ${wrong.slice(0, 5).join(' // ')}` : ''}`);
 const plain = (html) => html.replace(/<svg.*?<\/svg>/gs, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 const tuesday = sample();
-check(/Stress was .+ your normal/.test(plain(shows(tuesday, { picked: addDays(TODAY, -5) }))) && plain(shows(tuesday, { picked: addDays(TODAY, -5) })).includes('°C'), 'A day says how it was, with skin temperature in Celsius');
+check(/Stress was .+ normal/.test(plain(shows(tuesday, { picked: addDays(TODAY, -5) }))) && plain(shows(tuesday, { picked: addDays(TODAY, -5) })).includes('°C'), 'A day says how it was, with skin temperature in Celsius');
 check(plain(shows({ ...sample(), days: only(sample().days, 4) })).includes('Learning your normal'), 'The first days say that the normal is being learned');
 const now = Date.now();
 check(plain(shows({ ...sample(), checkIns: [{ t: now, level: 4, score: null }] }, { sheet: true, saved: now })).includes('Saved as tense'), 'A check-in is confirmed');
@@ -174,7 +174,7 @@ check(placed.every(Boolean) && over(shows(sample(), { tab: 'body' }), 306 - 306 
   const drawn = shows(s, { picked });
   const told = [48, 50, 51].map((column) => pin(screen(s, { picked }), column).title);
   const line = drawn.match(/Left out as exercise:<\/span>([^<]*)/)?.[1] ?? '';
-  check(/^ Tennis (6:00|18:00).* to (6:4\d|18:4\d).*\.$/.test(line) && told[0] === 'Tennis' && told[2] === 'Settling' && drawn.includes('height="87" rx="4"'), `The day chart shows exercise and names it (${line.trim()} ${told.join(', ')})`);
+  check(/^ Tennis (6:00|18:00)[^-]* - (6:4\d|18:4\d)[^-]*\.$/.test(line) && told[0] === 'Tennis' && told[2] === 'Settling' && drawn.includes('height="87" rx="4"'), `The day chart shows exercise and names it (${line.trim()} ${told.join(', ')})`);
   check(!shows(s, { picked: addDays(TODAY, -5) }).includes('Left out as exercise'), 'Days without exercise say nothing about it');
   const odd = sample();
   odd.days[picked].sport = [{ start: dayStart(picked) + 9 * 3_600_000, end: dayStart(picked) + 10 * 3_600_000, until: dayStart(picked) + 11 * 3_600_000, name: '<b>x', load: 50 }];
@@ -262,6 +262,21 @@ const css = readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8'
 }
 const invisible = /className = '(.+?)'/.exec(readFileSync(new URL('../../web/haptic.mjs', import.meta.url), 'utf8'))[1];
 const drawn = readFileSync(new URL('../../web/screens.mjs', import.meta.url), 'utf8');
+{
+  // What moves all the time has to be a drawing of its own. Inside another one, all of that is painted for each picture.
+  const figures = ['today', 'body'].flatMap((tab) => [{}, { organ: 'heart', part: 'fitness' }, { organ: 'sleep' }].map((ui) => shows(sample(), { tab, ...ui }).match(/<div class="figure"[\s\S]*?<\/div>/)[0]));
+  const apart = (html) => html.split('<svg ').slice(1).map((svg) => svg.slice(0, svg.indexOf('>'))).filter((tag) => /class="person over (beat|breath)"/.test(tag) && /transform-origin:[\d.]+% [\d.]+%/.test(tag)).length;
+  check(figures.every((html) => apart(html) === 2 && !/<g[^>]*(beat|breath)/.test(html)) && /\.beat, \.breath \{ will-change: transform;/.test(css), 'The heart and lungs move as drawings of their own');
+  check(figures.every((html) => html.startsWith('<div class="figure" aria-hidden="true"><div><svg class="person"')) && css.includes('\n.figure > div { position: relative; width: max-content; }') && css.includes('\n.figure .over { position: absolute; top: 0; left: 0;'), 'They and the areas to tap lie on the figure, however much room it has');
+  check(/\n\.pin \{[^}]*will-change: transform; \}/.test(css), 'The marker is under the finger at once, it does not glide after it');
+  check(!/\nbody \{[^}]*transition/.test(css) && !css.includes('@property') && /\n\.veil \{[^}]*animation: unveil/.test(css) && /@keyframes unveil \{ from \{ opacity: 0; \} \}/.test(css), 'The background fades by a veil over it, not by painting the page again and again');
+  // What is normal is the same dotted line with the same legend on every chart.
+  const dotted = (html) => (html.match(/<line x1="0" x2="306"[^>]*>/g) ?? []).map((line) => line.replace(/y[12]="[^"]*"/g, ''));
+  const lines = [SLIDES.day(screen(sample())), ...['stress', 'hrv', 'rhr', 'sleep'].map((metric) => SLIDES.pick(screen(sample(), { metric }))), SLIDES.bed(screen(sample()))].map(dotted);
+  check(lines.every((l) => l.length === 1 && l[0] === lines[0][0] && l[0].includes('stroke-dasharray="2 4"')), 'Bedtime and day by day have the line of the stress score');
+  const trends = plain(shows(sample(), { tab: 'trends' }));
+  check(trends.includes('Normal') && !/your normal/i.test(trends) && trends.includes('Usual bedtime') && !trends.includes('The line is') && !trends.includes('Only what chance'), 'What the lines mean is a legend, not a sentence');
+}
 check(css.includes(`\n.${invisible} { position: absolute;`) && !new RegExp(`class="[^"]*\\b${invisible}\\b`).test(drawn), 'The invisible vibration switch shares its style with nothing on the screens');
 const rules = [...css.matchAll(/^(\.[a-z][\w-]*) \{/gm)].map((m) => m[1]);
 check(new Set(rules).size === rules.length, 'No style is given twice under the same name');
@@ -303,7 +318,10 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   const at = (back, h) => dayStart(addDays(TODAY, -back)) + h * H;
   const s = { ...sample(), checkIns: [], drinks: [], plans: [] };
   const quiet = plain(shows(s, {}) + shows(s, { tab: 'trends' }));
-  check(!/Logged:|Drinks and your nights|The 7 nights/.test(quiet) && quiet.includes('Bedtime'), 'Without logs, nothing is said about drinks or big days');
+  check(!/Logged|Drinks and your nights|The 7 nights/.test(quiet) && quiet.includes('Bedtime'), 'Without logs, nothing is said about drinks or big days');
+  const two = { ...s, drinks: [{ id: 2, t: at(0, 14), what: 'alcohol', amount: 1 }, { id: 1, t: at(0, 8), what: 'caffeine', amount: 95 }] };
+  const [shut, wide] = [null, 'on'].map((logged) => shows(two, { logged }).split('data-logged="on"')[1].split('</section>')[0]);
+  check(shut.startsWith(' aria-expanded="false"') && plain(shut).includes('Logged 2 entries') && !shut.includes('95 mg') && wide.startsWith(' aria-expanded="true"') && wide.indexOf('95 mg caffeine') > 0 && wide.indexOf('95 mg caffeine') < wide.indexOf('1 drink'), 'What was logged is behind a row that opens, in the order of the day');
   const ill = Object.keys(s.days).find((k) => analyze(s.days, s.age)[k].night.sick);
   const wine = { ...s, drinks: [{ id: 1, t: dayStart(addDays(ill, -1)) + 20 * H, what: 'alcohol', amount: 2 }] };
   const said = (d) => plain(shows(d, { picked: ill }));
@@ -368,13 +386,17 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   check(marker.start === 18 && marker.now === 18 && pins[18].text === 'Now' && pins.every((p, i) => near(parseInt(p.title, 10), level(cup, timeOf(i)), 0.6)), 'The marker starts at the present and gives the level of every half hour');
   check(pins.every((p, i) => p.readout === (level(cup, timeOf(i)) <= limit ? 'Low enough for sleep' : 'Too much for sleep')) && new Set(pins.map((p) => p.readout)).size === 2, 'It says when the level is low enough for sleep');
   check(pins.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > pins[i - 1].line && p.label >= pins[i - 1].label))), 'It moves evenly and its label stays inside');
-  // Fine for sleep: a green zone whose upper edge is the limit, and the hours still to come that reach it are green as well.
-  const edge = Number(html.match(/<rect x="0" y="([\d.]+)" width="306" height="[\d.]+" fill="var\(--low\)"/)?.[1]);
-  const [ground, tall] = [122.9, 82.9];
-  const most = Math.max(...pins.map((_, i) => level(cup, timeOf(i))));
+  // Fine for sleep: an upright dashed green line at the time from which it is, a faint green area after it, and the hours to come after it are green as well.
+  const upright = (page) => { const m = page.match(/<line x1="([\d.]+)" x2="([\d.]+)" y1="38" y2="[\d.]+" stroke="var\(--low\)" stroke-width="1.5" stroke-dasharray="3 3"/); return m && m[1] === m[2] ? 6 + (m[1] / 306) * 24 : null; };
+  const since = upright(html);
   const green = new Set([...(html.match(/<path d="([^"]+)" stroke="var\(--low\)"/)?.[1] ?? '').matchAll(/M([\d.]+) /g)].map((m) => Math.floor(m[1] / (306 / 48))));
-  check(near(ground - edge, (limit / most) * tall, 0.3) && pins.every((_, i) => green.has(i) === (i > 18 && level(cup, timeOf(i)) >= 1 && level(cup, timeOf(i)) <= limit)) && green.size > 3, 'What is fine for sleep is green: the zone up to the limit, and the hours that reach it');
-  check(html.split('stroke-dasharray').length === 2 && html.includes('>Caffeine</h2>'), 'The only dotted line is the marker');
+  check(since && level(cup, since) <= limit + 0.3 && level(cup, since - 0.15) > limit && pins.every((_, i) => green.has(i) === (i > 18 && level(cup, timeOf(i)) >= 1 && level(cup, timeOf(i)) <= limit)) && green.size > 3 && html.includes('Fine for sleep'), 'What is fine for sleep is green: an upright dashed line at the time from which it is, and the hours after it');
+  const [cups, small, much] = [card(15.4, [[8, 100], [15, 100]], -1), card(15.4, [[15, 20]], -1), card(15.4, [[15, 600]], -1)].map((c) => c.html);
+  check(upright(cups) > 20 && [small, much].every((page) => upright(page) === null && !page.includes('Fine for sleep')), 'With two cups the line comes after the second. Without a moment to show there is none');
+  const area = (page) => page.match(/<rect x="([\d.]+)" y="38" width="([\d.]+)" height="[\d.]+" fill="var\(--low\)" fill-opacity=".17"/)?.slice(1).map(Number);
+  check(near(area(html)[0], ((since - 6) / 24) * 306, 0.1) && near(area(html)[0] + area(html)[1], 306, 0.1) && html.indexOf('fill-opacity=".17"') < html.indexOf('<path', html.indexOf('id="caffeine"')) && !area(much) && !area(small), 'The faint green area goes from the line to the end, behind the dots');
+  check(!/<line[^>]*y1="([\d.]+)" y2="\1"[^>]*var\(--low\)/.test(html) && !/<rect x="0"[^>]*width="306"/.test(html), 'No green line lies across the chart');
+  check(html.split('stroke-dasharray="3 3"').length === 3 && html.split('stroke-dasharray').length === 3 && html.includes('>Caffeine</h2>'), 'The green line is dashed like the marker, and no other line is');
   check(card(15, [], -1).text === '' && card(33, [[15, 100]], -1).now > 0, 'Without caffeine there is no card');
   Date.now = real;
 }
@@ -420,7 +442,7 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
 {
   const s = screen(sample(), { tab: 'trends' });
   const told = (score, days) => plain(page({ ...s, results: Object.fromEntries(Array.from({ length: days }, (_, i) => [addDays(TODAY, -i), { ...s.results[TODAY], score }])) })).match(/averaged \d+ over \d+ days?, ([^.]+)/)[1];
-  check(told(57, 14) === 'about your normal' && told(62, 14) === 'above your normal' && told(62, 1) === 'about your normal' && told(38, 14) === 'below your normal' && told(75, 14) === 'far above your normal', 'It takes less for the average of many days to be unusual');
+  check(told(57, 14) === 'about normal' && told(62, 14) === 'above normal' && told(62, 1) === 'about normal' && told(38, 14) === 'below normal' && told(75, 14) === 'far above normal', 'It takes less for the average of many days to be unusual');
 }
 // The home page shows the resting pulse of the night, not a second pulse for the day.
 {

@@ -1,8 +1,9 @@
 // The stress scoring, a sync against a fake Google Health API and the sign-in. The screens are in
 // screens-test.mjs, and accuracy.mjs measures how accurate the scores are. Run: node SelfTest/web/test.mjs
 import { SIGNALS, addDays, agreement, analyze, combine, dayKey, dayOf, dayStart, heartMinutes, levelOf, mean, measuredAt, momentAt, normal, readDay, scoreOf, sitting, strainOf, swing, wakingDay } from '../../web/engine.mjs';
-import { AGE_DAYS, AGE_WEEKS, NEED, fitnessAge, fitnessTrend, learnMix, typicalFitness } from '../../web/personal.mjs';
+import { AGE_DAYS, AGE_WEEKS, NEED, fitnessAge, fitnessTrend, learnMix, scorer, typicalFitness } from '../../web/personal.mjs';
 import { fake, fakeHealth } from './fake-health.mjs';
+import { demoData } from '../../web/demo.mjs';
 import { TYPICAL, asDrink, bodyWater, caffeineOf, hoursBefore, bedAndRise, drankBefore, effectOf, nextPlan, rhythm as bedtimes, weekBefore } from '../../web/habits.mjs';
 
 let failures = 0;
@@ -608,6 +609,31 @@ check(![...saved.values()].join().match(/hush|R1|A1/), 'Deleting everything remo
   const week = made(Array(8).fill(-1));
   const [match, exam] = ['match', 'exam'].map((kind) => weekBefore(week, { date: day(9), kind }, day(7), 24));
   check(match.goal === 540 && exam.goal === 480 && match.nights.length === 5 && match.average === 432 && close(match.bed, 7 - 9 / 0.9), 'The week before a match has the goal of 9 hours, others 8, with the bedtime for it');
+}
+
+// Scores that are remembered: the same as working out every day again, whatever changed.
+{
+  const { days } = demoData();
+  const keys = Object.keys(days).sort();
+  const mix = { day: 0.4, signals: { hrv: 0.5, rhr: 0.2, sleep: 0.1, resp: 0.1, temp: 0.1 } };
+  const remembered = scorer();
+  const same = (age, weights) => JSON.stringify(remembered(days, age, weights)) === JSON.stringify(analyze(days, age, weights));
+  const first = same('20', null) && remembered(days, '20', null);
+  const again = remembered(days, '20', null) === first;
+  const steps = [
+    () => { days[keys.at(-1)].rest.pop(); },
+    () => { days[keys.at(-1)].rest[3].bpm += 9; },
+    () => { days[keys.at(-3)].sleeps[0].asleep -= 90; },
+    () => { days[keys[8]].rest = days[keys[8]].rest.slice(5); },
+    () => { delete days[keys[0]]; },
+    () => { delete days[keys.at(-2)]; },
+    () => { days[addDays(keys.at(-1), 1)] = structuredClone(days[keys.at(-3)]); days[addDays(keys.at(-1), 1)].date = addDays(keys.at(-1), 1); },
+  ];
+  check(first && again && steps.every((change) => { change(); return same('20', null); }) && same('45', null) && same('45', mix) && same('20', null), 'Remembered scores are the same as new ones, after every kind of change');
+  const before = remembered(days, '20', null);
+  days[keys.at(-1)].rest[0].bpm += 5;
+  const after = remembered(days, '20', null);
+  check(Object.keys(after).every((key) => (after[key] === before[key]) === (key < keys.at(-1))), 'Only the days from the change on are worked out again');
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL TESTS PASSED');

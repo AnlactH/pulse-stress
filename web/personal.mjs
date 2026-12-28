@@ -1,7 +1,24 @@
 // What the tracker learns about one person: how to mix the body signals into the
 // stress score, and an estimated fitness age. Runs on the phone, like everything else.
 
-import { SIGNALS, addDays, combine, dayKey, mean, momentAt, nightValue, percentile, sleepRange, swingOfSum } from './engine.mjs';
+import { SIGNALS, addDays, analyze, combine, dayKey, mean, momentAt, nightValue, percentile, sleepRange, swingOfSum } from './engine.mjs';
+
+/**
+ * analyze(), but it remembers the last scores. A day is only compared with days before it, so what comes
+ * before the first change stays as it was. After a sync that is all but the last days.
+ */
+export function scorer() {
+  let last = { days: {}, how: null, results: {} };
+  return (days, age, mix = null) => {
+    const how = JSON.stringify([age, mix]);
+    const now = Object.fromEntries(Object.entries(days).map(([key, day]) => [key, JSON.stringify(day)]));
+    const changed = how !== last.how ? '' : [...new Set([...Object.keys(now), ...Object.keys(last.days)])].sort().find((key) => now[key] !== last.days[key]);
+    if (changed === undefined) return last.results;
+    const same = Object.entries(last.results).filter(([key]) => key < changed);
+    last = { days: now, how, results: { ...Object.fromEntries(same), ...analyze(days, age, mix, changed) } };
+    return last.results;
+  };
+}
 
 // MARK: Personal mix
 //

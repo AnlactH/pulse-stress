@@ -88,7 +88,13 @@ export const HALF = 110;
 const paths = new Map([HALF, FULL].map((height) => [height, Object.entries(figureDots(height))
   .map(([part, levels]) => [part, Object.entries(levels).map(([level, points]) => [Number(level), points.map(dot).join('')])])]));
 const ANCHOR = { brain: [4, 8], lungs: [9, 40], heart: [6, 50], skin: [28.5, 72], legs: [11, 120] };
-const MOVES = { heart: 'beat', lungs: 'breath' };
+const MOVES = { lungs: 'breath', heart: 'beat' };
+/** The middle of each part that moves, in percent of the figure's width and in dots from the top. */
+const MIDDLE = Object.fromEntries(Object.keys(MOVES).map((part) => {
+  const points = Object.values(figureDots(HALF)[part]).flat();
+  const [x, y] = [0, 1].map((i) => { const all = points.map((p) => p[i]); return (Math.min(...all) + Math.max(...all)) / 2; });
+  return [part, [((x + 34) / 68) * 100, y]];
+}));
 
 /**
  * @param o.colors part -> color. Parts without one stay neutral
@@ -109,17 +115,20 @@ export function person({ height, scale, colors, lit, pointAt, name, hits = [], r
     };
     return [part, levels.map(([level, d]) => dots(d, tint ?? (on ? '#fff' : '#e6d9cb'), size(level), opacity(level))).join('')];
   }));
-  const group = (part) => {
-    const state = !lit ? '' : part === lit ? ` class="lit" style="filter:drop-shadow(0 0 2px ${colors[part] ?? '#fff'})"` : ` opacity="${part === 'body' ? 0.6 : 0.22}"`;
-    const rate = rates[part] ? ` style="animation-duration:${rates[part].toFixed(2)}s"` : '';
-    return `<g${state}><g${MOVES[part] ? ` class="${MOVES[part]}"${rate}` : ''}>${parts[part] ?? ''}</g></g>`;
-  };
+  const [width, tall] = [Math.round(68 * scale), Math.round(height * scale)];
+  const drawing = (kind, style, content) => `<svg class="person${kind}" width="${width}" height="${tall}" viewBox="-34 0 68 ${height}"${style && ` style="${style}"`}>${content}</svg>`;
+  const look = (part) => (!lit ? '' : part === lit ? `filter:drop-shadow(0 0 2px ${colors[part] ?? '#fff'})` : `opacity:${part === 'body' ? 0.6 : 0.22}`);
+  const inner = (part) => (part === lit ? `<g class="lit">${parts[part] ?? ''}</g>` : parts[part] ?? '');
+  const group = (part) => `<g${look(part) && ` style="${look(part)}"`}>${inner(part)}</g>`;
+  // The heart and the lungs move all the time. As drawings of their own the graphics chip moves them,
+  // inside the figure all of its dots would be painted again for every single picture.
+  const moving = ([part, move]) => drawing(` over ${move}`, [`transform-origin:${f1(MIDDLE[part][0])}% ${f1((MIDDLE[part][1] / height) * 100)}%`, rates[part] && `animation-duration:${rates[part].toFixed(2)}s`, look(part)].filter(Boolean).join(';'), inner(part));
   const point = (n) => f1(n / scale);
   const line = lit && pointAt
     ? `<path d="M${ANCHOR[lit]}L31 ${point(pointAt[0])}H${f1(34 + pointAt[1] / scale)}" fill="none" stroke="#fff" stroke-width="${(1.2 / scale).toFixed(2)}" stroke-dasharray="${point(3)}"/><circle cx="${ANCHOR[lit][0]}" cy="${ANCHOR[lit][1]}" r="${point(3)}" fill="#fff"/>` : '';
   const share = (n, of) => `${((n / of) * 100).toFixed(1)}%`;
-  return `<div class="figure" aria-hidden="true"><svg class="person" width="${Math.round(68 * scale)}" height="${Math.round(height * scale)}" viewBox="-34 0 68 ${height}">
-    ${cropped ? `<defs><linearGradient id="fade-out" x2="0" y2="1"><stop offset=".72" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient><mask id="fade" maskUnits="userSpaceOnUse" x="-34" y="0" width="68" height="${height}"><rect x="-34" width="68" height="${height}" fill="url(#fade-out)"/></mask></defs>` : ''}
-    <g${cropped ? ' mask="url(#fade)"' : ''}>${['body', 'legs', 'skin'].map(group).join('')}</g>${['brain', 'lungs', 'heart'].map(group).join('')}${line}</svg>
-    ${hits.map(([value, x, y, rx, ry]) => `<label class="touch oval" for="${TICK}" data-${name}="${value}" style="left:${share(x - rx + 34, 68)};top:${share(y - ry, height)};width:${share(2 * rx, 68)};height:${share(2 * ry, height)}"></label>`).join('')}</div>`;
+  const fade = cropped ? `<defs><linearGradient id="fade-out" x2="0" y2="1"><stop offset=".72" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient><mask id="fade" maskUnits="userSpaceOnUse" x="-34" y="0" width="68" height="${height}"><rect x="-34" width="68" height="${height}" fill="url(#fade-out)"/></mask></defs>` : '';
+  return `<div class="figure" aria-hidden="true"><div>${drawing('', '', `${fade}<g${cropped ? ' mask="url(#fade)"' : ''}>${['body', 'legs', 'skin'].map(group).join('')}</g>${group('brain')}`)}
+    ${Object.entries(MOVES).map(moving).join('')}${line && drawing(' over', '', line)}
+    ${hits.map(([value, x, y, rx, ry]) => `<label class="touch oval" for="${TICK}" data-${name}="${value}" style="left:${share(x - rx + 34, 68)};top:${share(y - ry, height)};width:${share(2 * rx, 68)};height:${share(2 * ry, height)}"></label>`).join('')}</div></div>`;
 }

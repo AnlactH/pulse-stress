@@ -54,9 +54,19 @@ All notable changes to this project are documented here. The format is based on
     calm sitting, and the bedtime was wrong. The last 35 days are worked out again once.
   - "When it rises" names an hour only if it clearly stands out, and the fitness age a change only from 0.8 years.
   - "Copy my data" takes the logs along. Twelve more studies are listed, 40 in all.
+- **Smoother to slide and scroll.** The marker on a chart is under the finger at once, before it glided up to 37 px
+  behind. The heart and lungs move as drawings of their own, and the background fades through a layer of its own, so the
+  rest of the page isn't painted again for them. A sliding finger changes only the parts of a chart that differ, and after
+  a sync only the days from the first change on are scored again.
+  - The areas to tap on the body lie where the organs are. On the fitness page they were too far right.
+- **One line for the normal** in every chart: "Day by day" and Bedtime show it as the dotted line of the stress score,
+  before it was a gray band, and a legend names it instead of a sentence.
+  - It is called "Normal" now, on the page as well as in the verdicts, before "Your normal".
+  - "Through the day" writes times as 6:00 PM - 6:45 PM, and what was logged is behind a row that opens.
+  - No doubled full stop after a time where the phone writes "3 p.m.".
 - **Caffeine**, a card on the home page while any is left: how many mg are in the body now, how
   fast that falls, the whole day as a chart to slide along, and how much will be left at the usual bedtime.
-  - A green zone shows how much is fine for sleep, and the hours that reach it are green too. The marker
+  - A dashed green line shows from when on it is fine for sleep, and the hours after it are green too. The marker
     is the one of "Through the day" and vibrates the same way. It stays at the present until it is moved.
   - Height, weight and anything that slows caffeine down can be entered in Settings, next to birthday and
     sex. They are only used here, and only what is entered is used; the rest is a typical adult.
