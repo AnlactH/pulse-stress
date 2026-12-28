@@ -17,6 +17,7 @@ const { setSecret } = await import('../../web/health.mjs');
 
 const { demoData } = await import('../../web/demo.mjs');
 const { SLIDES, ageNote, columns, mood, page, pin, welcome } = await import('../../web/screens.mjs');
+const { caffeineOf } = await import('../../web/habits.mjs');
 const { glow } = await import('../../web/draw.mjs');
 const TODAY = wakingDay(Date.now());
 const VIEW = { tab: 'today', organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null, weight: 'hrv', how: null, study: null, row: null, more: null, log: 'feel', sheet: false, saved: null };
@@ -318,6 +319,48 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   const open = plain(shows(s, { more: 'sitting', picked: addDays(TODAY, -1) }));
   const notes = plain(shows(s, { tab: 'score', study: 'sitting' }));
   check(/Steps [\d,–]+ [\d,–]+ 7,416/.test(open) && !open.includes('1,700') && notes.includes('1,700 to 5,500 more steps') && notes.includes('no number did'), 'Sitting opens to a comparison only, and what the study found is in the research notes');
+}
+
+// The caffeine card from the moment a cup is logged. The levels are worked out here once more, second by second.
+{
+  const real = Date.now;
+  const DAY = '2026-06-10';
+  const about = { age: '20', sex: 'male', height: '175', weight: '66', habit: '' };
+  const { half, limit } = caffeineOf(about);
+  const level = (cups, h) => cups.reduce((sum, [from, mg]) => {
+    let [gut, body] = [mg, 0];
+    for (let i = 0; i < Math.round((h - from) * 3600); i++) { const into = (gut * 5) / 3600; body += into - (body * Math.LN2) / half / 3600; gut -= into; }
+    return sum + body;
+  }, 0);
+  /** The card at an hour of the day, with cups as [hour, mg] and a usual bedtime in hours from midnight. */
+  const card = (h, cups, bed, ui = {}) => {
+    const at = dayStart(DAY) + h * H;
+    Date.now = () => at;
+    const days = Object.fromEntries(Array.from({ length: 10 }, (_, i) => addDays(DAY, i - 9)).map((k) => [k, { date: k, sleeps: [{ start: dayStart(k) + bed * H, end: dayStart(k) + (bed + 8) * H, asleep: 440, main: true }] }]));
+    const drinks = cups.map(([from, amount], id) => ({ id, t: dayStart(DAY) + from * H, what: 'caffeine', amount }));
+    const html = SLIDES.caf({ data: { ...about, days, drinks }, now: at, ui: { ...VIEW, picked: wakingDay(at), ...ui } });
+    const text = plain(html);
+    const [, now, peak, by] = text.match(/ (\d+) mg (?:Rising to (\d+) mg by (\d+:\d+))?/) ?? [];
+    return { html, text, now: Number(now), peak: peak && Number(peak), by, bed: Number(text.match(/(?:bedtime, [\d:]+(?: [ap]\.?m\.?)?|to bed now) (\d+) mg/i)?.[1]) };
+  };
+  const cup = [[15, 100]];
+  const first = card(15, cup, -1);
+  const top = Math.max(...Array.from({ length: 90 }, (_, i) => level(cup, 15 + i / 60)));
+  check(first.now === 0 && near(first.peak, top, 1) && /^(3|15):4\d$/.test(first.by), `The first cup of a day shows at once, and what it rises to (${first.peak} mg by ${first.by})`);
+  const hours = [15.05, 15.25, 15.5, 16, 18, 21];
+  check(hours.every((h) => near(card(h, cup, -1).now, level(cup, h), 0.6)) && hours.slice(3).every((h) => card(h, cup, -1).text.includes('Falling')), `Then the amount follows the caffeine (${hours.map((h) => card(h, cup, -1).now).join(', ')} mg)`);
+  // Two cups, the second one just now: it must not say that the level is low because the new cup has not arrived yet.
+  const two = [[9, 50], [15, 150]];
+  const under = card(15, two, -1);
+  const from = under.text.match(/under that from (\d+):(\d+)/)?.slice(1).map(Number);
+  const low = from && 24 + (from[0] % 12) + from[1] / 60;
+  check(near(under.bed, level(two, 23), 0.6) && under.bed > limit && low && level(two, low) <= limit + 0.1 && level(two, low - 0.2) > limit, `With a new cup, it says when the level is low enough for sleep, not when the cup was logged (${from?.join(':')})`);
+  const upLate = card(27.2, [[27.1, 50]], 2.5);
+  check(upLate.text.includes('If you go to bed now') && near(upLate.bed, top / 2, 1) && upLate.text.includes('shortens sleep. You are under'), 'After the usual bedtime, it goes by the cup that is still on its way');
+  const picked = (caf) => card(15.4, cup, -1, { caf }).text;
+  check(near(Number(picked(18).match(/Now: about (\d+) mg/)?.[1]), level(cup, 15.4), 0.6) && near(Number(picked(20).match(/4:00.*?: about (\d+) mg/)?.[1] ?? picked(20).match(/16:00: about (\d+) mg/)?.[1]), level(cup, 16), 0.6), 'The column of this half hour shows the level right now, the others that of their time');
+  check(card(15, [], -1).text === '' && card(33, [[15, 100]], -1).now > 0, 'Without caffeine there is no card');
+  Date.now = real;
 }
 
 // A day that went on after midnight, with check-ins from both sides of it.

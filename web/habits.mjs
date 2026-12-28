@@ -107,6 +107,12 @@ export function caffeineOf(about = {}) {
 
 /** What is left of some drinks at a later time, in mg. */
 export const leftAt = (drinks, t, self) => drinks.filter((d) => d.what === 'caffeine' && d.t <= t).reduce((a, d) => a + d.amount * share((t - d.t) / HOUR, self.half), 0);
+/** The highest level from a time on, as {t, mg}. A cup that was just logged is still on its way into the body. */
+export function highest(drinks, from, self) {
+  let best = { t: from, mg: leftAt(drinks, from, self) };
+  for (let t = from + MIN; t <= from + 1.5 * HOUR; t += MIN) { const mg = leftAt(drinks, t, self); if (mg > best.mg) best = { t, mg }; }
+  return best;
+}
 /** How many hours before bed an amount has to be drunk, with `there` mg left of others by then. Infinity if those are too much already. */
 export function hoursBefore(amount, there, self) {
   if (there >= self.limit) return Infinity;

@@ -524,6 +524,15 @@ function resume(opened) {
   if (staysSignedIn() && Date.now() - (data.syncedAt ?? 0) > (opened === true ? 1 : 5) * 60_000) runSync();
 }
 
+/** What is left of the caffeine changes by the minute, so its card is drawn again while it is there. */
+function freshen() {
+  const host = app.querySelector('[data-slide="caf"]');
+  if (!host || sliding || document.visibilityState === 'hidden') return;
+  const html = SLIDES.caf(state());
+  if (html) redraw(host, html);
+  else render({ keep: true }); // all gone, or a new day
+}
+
 /** The note that the numbers are only a guide, over the page until it is closed. What is being typed stays. */
 function remind() {
   if (document.visibilityState === 'hidden' || document.querySelector('.popup')) return;
@@ -554,7 +563,8 @@ else if (answer === 'ok') runSync();
 else if (answer?.handOver) showCode(answer.handOver);
 else { note = answer?.error ?? null; render(); remind(); resume(true); }
 if (!forWidget && !answer?.handOver) {
-  document.addEventListener('visibilitychange', () => { remind(); resume(); });
-  addEventListener('pageshow', (event) => { if (event.persisted) { remind(); resume(); } });
+  document.addEventListener('visibilitychange', () => { remind(); resume(); freshen(); });
+  addEventListener('pageshow', (event) => { if (event.persisted) { remind(); resume(); freshen(); } });
+  setInterval(freshen, 60_000);
   addEventListener('storage', resume);
 }

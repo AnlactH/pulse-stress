@@ -3,7 +3,7 @@
 import { FULL_DAY, HOUR, SIGNALS, addDays, agreement, dayKey, dayOf, dayStart, debtNights, debtOf, levelOf, mainSleep, mean, measuredAt, nightReading, nightValue, OWN, ownShare, sd, sleepDebts, sleepNeed, sleepRange, swingOfSum, wakingDay } from './engine.mjs';
 import { awaitingCode, redirectURI, secret, staysSignedIn } from './health.mjs';
 import { AGE_DAYS, AGE_SETTLED, AGE_WEEKS, NEED, YOUNGEST, ageOn, enoughSteps, fitnessAge, fitnessTrend } from './personal.mjs';
-import { DRINKS, FEWEST, HABITS, ON_TIME, PLANS, TYPICAL, WEEK, WITH, WITHOUT, amountFor, amountOf, bodyWater, caffeineOf, drankBefore, effectOf, hoursBefore, leftAt, nextPlan, rhythm, weekBefore } from './habits.mjs';
+import { DRINKS, FEWEST, HABITS, ON_TIME, PLANS, TYPICAL, WEEK, WITH, WITHOUT, amountFor, amountOf, bodyWater, caffeineOf, drankBefore, effectOf, highest, hoursBefore, leftAt, nextPlan, rhythm, weekBefore } from './habits.mjs';
 import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, tip, tipWidth } from './draw.mjs';
 
 export const FIRST = 6; // the day is shown from this hour to midnight, or later on a late night
@@ -532,13 +532,15 @@ function trendsScreen(s) {
 
 // MARK: Caffeine in the body
 
+const FIVE = 5 * 60_000;
 const CAF = { from: 6, step: 0.5, columns: 48, rows: 13 }; // half hours, from 6 AM to 6 AM
-/** When the user next goes to bed, going by their usual time. */
-export const nextBed = (usual, from) => { const at = dayStart(today()) + usual.bed * HOUR; return at > from ? at : at + 24 * HOUR; };
-/** The first moment from `from` on when little enough is left for sleep. */
+/** When the user next goes to bed, going by their usual time. Someone still up after it could go any moment, so that is `from`. */
+export const nextBed = (usual, from) => { const at = dayStart(today()) + usual.bed * HOUR; return at > from ? at : Math.max(at + 24 * HOUR, from); };
+/** When little enough is left for sleep. `from` has to be after the last peak, or the time before a new cup works would count. */
 function lowEnough(cups, self, from) {
-  for (let t = from; t < from + 36 * HOUR; t += 5 * 60_000) if (leftAt(cups, t, self) <= self.limit) return t;
-  return null;
+  let t = from;
+  while (leftAt(cups, t, self) > self.limit) t += FIVE;
+  return t;
 }
 
 /** How much caffeine is still in the body now, how fast it falls, and what is left at bedtime. */
@@ -548,11 +550,13 @@ function caffeineCard(s) {
   const self = caffeineOf(s.data);
   const cups = s.data.drinks.filter((d) => d.what === 'caffeine' && d.t > now - 48 * HOUR);
   const mg = leftAt(cups, now, self);
-  if (mg < 1) return '';
+  const peak = highest(cups, now, self); // right after a cup nothing of it has arrived yet
+  if (peak.mg < 1) return '';
   // From 6 AM to 6 AM. Between 4 and 6 in the morning the new day has begun, so the window is still the old one.
   const morning = dayStart(today()) + CAF.from * HOUR;
   const begins = now < morning ? morning - 24 * HOUR : morning;
-  const at = (i) => begins + i * CAF.step * HOUR;
+  const here = Math.floor((now - begins) / HOUR / CAF.step); // this column shows the level right now
+  const at = (i) => (i === here ? now : begins + i * CAF.step * HOUR);
   const line = Array.from({ length: CAF.columns }, (_, i) => leftAt(cups, at(i), self));
   const top = Math.max(60, ...line);
   const pitch = 306 / CAF.columns;
@@ -570,12 +574,14 @@ function caffeineCard(s) {
   const picked = s.ui.caf == null ? null : clamp(Math.round(s.ui.caf), 0, CAF.columns - 1);
   const usual = rhythm(s.data.days, today());
   const bed = usual && nextBed(usual, now);
-  const marks = [[6, 'start'], [12, 'middle'], [18, 'middle'], [30, 'end']]
+  const night = bed && highest(cups, bed, self);
+  const marks = [[6, 'start'], [12, 'middle'], [18, 'middle'], [24, 'middle'], [30, 'end']]
     .map(([h, anchor]) => `<text x="${x(begins + (h - CAF.from) * HOUR)}" y="${foot}" text-anchor="${anchor}">${hour(h % 24)}</text>`).join('');
   const hits = line.map((v, i) => `<rect class="hit" data-caf="${i}" x="${f1(i * pitch)}" y="0" width="${f1(pitch)}" height="${f1(ground + pitch)}"/>`).join('');
   const drop = mg - leftAt(cups, now + HOUR, self);
-  const rate = leftAt(cups, now + 3 * 60_000, self) > mg ? 'Still going up' : `Falling ${Math.max(1, Math.round(drop))} mg an hour`;
-  const clear = bed && leftAt(cups, bed, self) > self.limit && lowEnough(cups, self, now);
+  const rate = Math.round(peak.mg) > Math.round(mg) ? `Rising to ${Math.round(peak.mg)} mg by ${clock(Math.ceil(peak.t / FIVE) * FIVE)}` : `Falling ${Math.max(1, Math.round(drop))} mg an hour`;
+  const over = bed && night.mg > self.limit;
+  const low = over && lowEnough(cups, self, night.t);
   const spoken = `${Math.round(mg)} mg now, ${rate.toLowerCase()}`;
   return card('cup', 'Caffeine in you', `<span class="soft">Half gone every ${self.half.toFixed(1)} h</span>`,
     `<div class="line"><span class="mid">${Math.round(mg)}<small class="soft-ink"> mg</small></span><span class="soft">${rate}</span></div>
@@ -586,10 +592,10 @@ function caffeineCard(s) {
       ${bed && bed < at(CAF.columns) ? `<line x1="${x(bed)}" x2="${x(bed)}" y1="0" y2="${f1(ground + pitch)}" stroke="#fff" stroke-opacity=".5" stroke-dasharray="3 3"/>` : ''}
       ${cups.filter((d) => d.t >= begins).map((d) => `<circle cx="${x(d.t)}" cy="${f1(ground + pitch * 0.9)}" r="3" fill="var(--pick)"/>`).join('')}
       ${marks}${hits}</svg></div>
-    <div class="line soft"><span aria-live="polite">${picked == null ? 'Slide across to see any time' : `${clock(at(picked))}: about ${Math.round(line[picked])} mg`}</span><span class="key"><svg width="18" height="2" viewBox="0 0 18 2" aria-hidden="true"><line x2="18" y1="1" y2="1" stroke="#fff" stroke-opacity=".7" stroke-dasharray="2 4"/></svg>Fine for sleep</span></div>
+    <div class="line soft"><span aria-live="polite">${picked == null ? 'Slide across to see any time' : `${picked === here ? 'Now' : clock(at(picked))}: about ${Math.round(line[picked])} mg`}</span><span class="key"><svg width="18" height="2" viewBox="0 0 18 2" aria-hidden="true"><line x2="18" y1="1" y2="1" stroke="#fff" stroke-opacity=".7" stroke-dasharray="2 4"/></svg>Fine for sleep</span></div>
     ${!bed ? `<p class="soft">Over about ${Math.round(self.limit)} mg at bedtime shortens sleep. After ${FEWEST} nights this also says how much will be left at yours.</p>`
-      : `<div class="line"><span>At your usual bedtime, ${about(usual.bed)}</span><span class="value" style="color: var(--${leftAt(cups, bed, self) > self.limit ? 'raised' : 'low'})">${Math.round(leftAt(cups, bed, self))}<small class="soft-ink"> mg</small></span></div>
-      <p class="soft">${clear ? `Over about ${Math.round(self.limit)} mg shortens sleep. You are under that from ${clock(clear)}.` : `That is under the ${Math.round(self.limit)} mg that shortens sleep.`}</p>`}`);
+      : `<div class="line"><span>${bed > now ? `At your usual bedtime, ${about(usual.bed)}` : 'If you go to bed now'}</span><span class="value" style="color: var(--${over ? 'raised' : 'low'})">${Math.round(night.mg)}<small class="soft-ink"> mg</small></span></div>
+      <p class="soft">${over ? `Over about ${Math.round(self.limit)} mg shortens sleep. You are under that from ${low > now + 24 * HOUR ? `${date(dayKey(low), { weekday: 'long' })}, ` : ''}${clock(low)}.` : `That is under the ${Math.round(self.limit)} mg that shortens sleep.`}</p>`}`);
 }
 
 // MARK: Fitness age
@@ -970,7 +976,7 @@ function drinkLog(s) {
   const self = caffeineOf(s.data);
   const cup = amountFor('caffeine', s.data.drinks, s.ui.amounts);
   const bed = usual && nextBed(usual, Date.now());
-  const before = usual && hoursBefore(cup, leftAt(recent, bed, self), self);
+  const before = usual && hoursBefore(cup, highest(recent, bed, self).mg, self);
   const guide = 'Tea has about 50 mg and a coffee 100. One drink is about a 12 oz bottle of beer.';
   const advice = !usual ? guide
     : `${guide} ${before === Infinity ? `What you logged can still shorten your sleep at your usual bedtime, ${about(usual.bed)}.` : `For your usual bedtime, ${about(usual.bed)}, studies suggest ${recent.some((d) => d.what === 'caffeine') ? 'another ' : ''}${cup} mg by ${about(usual.bed - before)}.`}`;
