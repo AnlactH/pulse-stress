@@ -852,10 +852,14 @@ function scoreScreen(s) {
     learning: 'It uses a standard formula for now. Your check-ins will tune it to how stress feels for you.',
   }[s.learned.status];
   return `${heading('Your score', text)}${which(s)}${weights(s)}${settings(s)}${how(s)}${research(s)}
-    ${card('health', 'A guide, not a rule', '', `<p>These numbers are estimates from a wristband. Let them give you a hint, not decide your day.</p>
+    ${card('health', GUIDE, '', `<p>${HINT}</p>
       <p>If you feel fine and the score is high, trust how you feel. If you feel unwell and it is low, trust that too. You don’t have to chase a perfect number, and one bad day means little.</p>
-      <p class="soft">The score shows how worked up your body is, not why. Coffee, illness, heat and excitement raise it too. It is not medical advice. If something worries you, talk to a doctor.</p>`)}`;
+      <p class="soft">The score shows how worked up your body is, not why. Coffee, illness, heat and excitement raise it too. It is not medical advice. ${DOCTOR}</p>`)}`;
 }
+const [GUIDE, HINT, DOCTOR] = ['A guide, not a rule', 'These numbers are estimates from a wristband. Let them give you a hint, not decide your day.', 'If something worries you, talk to a doctor.'];
+/** The short form of that note, which comes up each time the app opens. */
+export const reminder = () => `<section role="dialog" aria-modal="true" aria-labelledby="guide"><h2 id="guide"><span class="badge">${icon('health')}</span>${GUIDE}</h2>
+  <p>${HINT}</p><p class="soft">${DOCTOR}</p><button class="main">Got it</button></section>`;
 
 // MARK: Around the screens
 

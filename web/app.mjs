@@ -7,7 +7,7 @@ import { DRINKS, amountFor, asDrink } from './habits.mjs';
 import { glow } from './draw.mjs';
 import { TICK, haptics, tapTicks } from './haptic.mjs';
 import { pack, unpack } from './move.mjs';
-import { SLIDES, ageNote, columns, daysAgo, esc, mood, page, pin, welcome, whichDay } from './screens.mjs';
+import { SLIDES, ageNote, columns, daysAgo, esc, mood, page, pin, reminder, welcome, whichDay } from './screens.mjs';
 
 const STORE = 'pulse-stress.data';
 const app = document.getElementById('app');
@@ -517,6 +517,26 @@ function resume(opened) {
   if (staysSignedIn() && Date.now() - (data.syncedAt ?? 0) > (opened === true ? 1 : 5) * 60_000) runSync();
 }
 
+/** The note that the numbers are only a guide, over the page until it is closed. What is being typed stays. */
+function remind() {
+  if (document.visibilityState === 'hidden' || document.querySelector('.popup')) return;
+  const popup = document.createElement('div');
+  popup.className = 'popup';
+  popup.innerHTML = reminder();
+  document.body.append(popup);
+  app.inert = true;
+  const button = popup.querySelector('button');
+  ticks.cover([button]);
+  button.focus({ preventScroll: true });
+  const close = () => { popup.remove(); app.inert = false; };
+  popup.addEventListener('click', (event) => {
+    if (event.target !== popup && !button.contains(event.target)) return;
+    if (event.target !== popup) ticks.tap();
+    setTimeout(close); // after the vibration, see tap()
+  });
+  popup.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
+}
+
 const given = takeAnswer();
 const forWidget = widgetAnswer(given);
 const answer = forWidget ? null : await finishSignIn(given);
@@ -525,9 +545,9 @@ if (forWidget) { /* already drawn */ }
 else if (answer === 'retry') signIn(data.clientId, false);
 else if (answer === 'ok') runSync();
 else if (answer?.handOver) showCode(answer.handOver);
-else { note = answer?.error ?? null; render(); resume(true); }
+else { note = answer?.error ?? null; render(); remind(); resume(true); }
 if (!forWidget && !answer?.handOver) {
-  document.addEventListener('visibilitychange', resume);
-  addEventListener('pageshow', (event) => { if (event.persisted) resume(); });
+  document.addEventListener('visibilitychange', () => { remind(); resume(); });
+  addEventListener('pageshow', (event) => { if (event.persisted) { remind(); resume(); } });
   addEventListener('storage', resume);
 }

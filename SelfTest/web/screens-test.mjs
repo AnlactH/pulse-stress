@@ -145,6 +145,11 @@ const origins = [...ownPage.matchAll(/data-how="(\w+)"/g)].map(([, how]) => show
 const cited = origins.map((html) => [...html.matchAll(/nih\.gov\/(\d+)\//g)].map((m) => m[1]));
 check(origins.length === 13 && origins.every((html, i) => (cited[i].length ? html.startsWith('Sources: ') && new Set(cited[i]).size === cited[i].length : html.startsWith('Not from a study'))) && cited.flat().every((number) => papers.flat().includes(number)) && cited.filter((c) => c.length).length === 9, 'Every formula says which studies it rests on, or that there are none');
 check(plain(ownPage).indexOf('A guide, not a rule') > plain(ownPage).indexOf('Living with scores'), 'The note that the score is only a guide comes last');
+{
+  const { reminder } = await import('../../web/screens.mjs');
+  const [short, long] = [plain(reminder()), plain(ownPage)];
+  check(['A guide, not a rule', 'Let them give you a hint, not decide your day.', 'If something worries you, talk to a doctor.'].every((x) => short.includes(x) && long.includes(x)) && !/If you feel|worked up|medical advice/.test(short) && long.includes('If you feel fine'), 'The note on opening is the short form of the one in the settings');
+}
 const whose = (nights) => {
   const d = sample();
   const all = Object.keys(d.days).sort();
@@ -332,7 +337,7 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
 {
   const s = sample();
   const text = plain(shows(s, { tab: 'score', how: 'score' }));
-  // Early in the morning there is only a night to explain.
+  // Early in the morning there is only a night to explain, and until noon the day does not have its full weight.
   const full = screen(s).results[TODAY].daytime.score != null;
   if (!full) {
     const shares = text.match(/distance = \((\d+)% × day \+ (\d+)% × night\) ÷ usual swing/)?.slice(1).map(Number);
@@ -341,7 +346,7 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   const [, a, day, b, night, swing, z] = !full ? [0, 50, 1, 50, 1, 1, 1] : text.match(/distance = \((\d+)% × day (−?[\d.]+) \+ (\d+)% × night (−?[\d.]+)\) ÷ ([\d.]+) = (−?[\d.]+)/).map((v) => Number(v.replace('−', '-')));
   check(a + b === 100 && near((a * day + b * night) / 100 / swing, z, 0.03), `The stress score is worked out as explained (${a}% × ${day} + ${b}% × ${night}) ÷ ${swing} = ${z}`);
   const alerts = Object.keys(s.days).filter((k) => plain(shows(s, { picked: k })).includes('Unusually high:'));
-  check(alerts.length >= 3 && alerts.length <= 5 && alerts.every((k) => screen(s).results[k].score >= 85), `In the sample, only stressful days are unusually high for 45 minutes (${alerts.length})`);
+  check(alerts.length >= 3 && alerts.length <= 5 && alerts.every((k) => { const day = screen(s).results[k]; return (k === TODAY ? day.daytime.score : day.score) >= 85; }), `In the sample, only stressful days are unusually high for 45 minutes (${alerts.length})`);
   check(screen(s).learned.status === 'personal', 'In the sample, the score is tuned');
 }
 // The fitness age of someone young.

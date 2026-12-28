@@ -61,8 +61,8 @@ All notable changes to this project are documented here. The format is based on
   resting pulse are all up by a usual swing, they say so instead of naming stress.
 - **Sitting time** in the web tracker. The day score of the tracker and the widget now only looks at
   times without movement, so chores that take few steps no longer count as stress.
-- **A guide, not a rule**: a note at the bottom of the settings about how much the scores can say, and
-  the studies behind usual swings, signs of illness and living with scores.
+- **A guide, not a rule**: a note at the bottom of the settings about how much the scores can say. Its short form
+  comes up each time the app opens. Also the studies behind usual swings, signs of illness and living with scores.
 - **Sources** under every formula in "How it works", or a note that it is a choice of this app. The research list says
   that the studies are peer-reviewed and where a company had a part in one, and has the sources that were missing.
 - **Fitness age** no longer counts sleep within the recommended hours as too long (before: from 8 h on),
