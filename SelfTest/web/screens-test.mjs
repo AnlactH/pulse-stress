@@ -286,7 +286,13 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
 {
   const s = sample();
   const text = plain(shows(s, { tab: 'score', how: 'score' }));
-  const [, a, day, b, night, swing, z] = text.match(/distance = \((\d+)% × day (−?[\d.]+) \+ (\d+)% × night (−?[\d.]+)\) ÷ ([\d.]+) = (−?[\d.]+)/).map((v) => Number(v.replace('−', '-')));
+  // Early in the morning there is only a night to explain.
+  const full = screen(s).results[TODAY].daytime.score != null;
+  if (!full) {
+    const shares = text.match(/distance = \((\d+)% × day \+ (\d+)% × night\) ÷ usual swing/)?.slice(1).map(Number);
+    check(shares && shares[0] + shares[1] === 100 && shares[0] < 20, `Early in the morning, the night counts almost alone (${shares?.join('% and ')}%)`);
+  }
+  const [, a, day, b, night, swing, z] = !full ? [0, 50, 1, 50, 1, 1, 1] : text.match(/distance = \((\d+)% × day (−?[\d.]+) \+ (\d+)% × night (−?[\d.]+)\) ÷ ([\d.]+) = (−?[\d.]+)/).map((v) => Number(v.replace('−', '-')));
   check(a + b === 100 && near((a * day + b * night) / 100 / swing, z, 0.03), `The stress score is worked out as explained (${a}% × ${day} + ${b}% × ${night}) ÷ ${swing} = ${z}`);
   const alerts = Object.keys(s.days).filter((k) => plain(shows(s, { picked: k })).includes('Unusually high:'));
   check(alerts.length >= 3 && alerts.length <= 5 && alerts.every((k) => screen(s).results[k].score >= 85), `In the sample, only stressful days are unusually high for 45 minutes (${alerts.length})`);
@@ -301,7 +307,7 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   check(text.includes('You may have been getting sick') && !/Stress was/.test(text) && text.includes('Alcohol or a hot room') && text.includes('fit an illness better'), 'That day says so instead of naming stress');
   check(plain(shows(s, { tab: 'trends' })).includes('On 1 of them you may have been getting sick') && !plain(shows(s, { picked: addDays(TODAY, -12) })).includes('getting sick'), 'The trends mention it, other days do not');
   const sat = text.match(/Sitting Usually ([\d.]+) h a day ([\d.]+) h/) ?? plain(shows(s, { picked: addDays(TODAY, -3) })).match(/Sitting Usually ([\d.]+) h a day ([\d.]+) h/);
-  check(sat && sat.slice(1).every((v) => v > 9 && v < 15) && plain(shows(s)).includes('Sitting So far, usually'), `Sitting time is shown with the usual (${sat?.[2]} h, usually ${sat?.[1]} h)`);
+  check(sat && sat.slice(1).every((v) => v > 9 && v < 15) && plain(shows(s)).includes('Sitting So far, usually') === s.days[TODAY].sat > 0, `Sitting time is shown with the usual (${sat?.[2]} h, usually ${sat?.[1]} h)`);
   const old = sample();
   for (const d of Object.values(old.days)) delete d.sat;
   check(!plain(shows(old)).includes('Sitting'), 'Without sitting times from Google, nothing is shown');
