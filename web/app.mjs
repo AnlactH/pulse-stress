@@ -6,19 +6,19 @@ import { demoData } from './demo.mjs';
 import { glow } from './draw.mjs';
 import { haptics } from './haptic.mjs';
 import { pack, unpack } from './move.mjs';
-import { ageNote, columns, daysAgo, esc, mood, page, pin, welcome } from './screens.mjs';
+import { ageNote, columns, daysAgo, esc, mood, page, pin, welcome, whichDay } from './screens.mjs';
 
 const STORE = 'pulse-stress.data';
 const app = document.getElementById('app');
 const today = () => wakingDay(Date.now());
 
 const load = () => {
-  const blank = { clientId: '', age: '', birthday: '', sex: '', adjust: true, days: {}, checkIns: [], syncedAt: null, sentAt: null };
+  const blank = { clientId: '', age: '', birthday: '', sex: '', adjust: true, days: {}, checkIns: [], drinks: [], plans: [], syncedAt: null, sentAt: null };
   try { return { ...blank, ...JSON.parse(localStorage.getItem(STORE)) }; } catch { return blank; }
 };
 const freshView = (picked = today()) => ({
   tab: 'today', picked, organ: null, part: null, metric: 'stress', range: 14, pick: null, week: null, cell: null,
-  weight: 'hrv', how: null, study: null, row: null, nights: null, sheet: false, saved: null, // saved: time of the check-in just made
+  weight: 'hrv', how: null, study: null, row: null, nights: null, more: null, sheet: false, log: 'feel', saved: null, // saved: time of the check-in just made
 });
 let data = load();
 let demo = false;
@@ -217,7 +217,7 @@ const actions = {
     tell(text);
   },
   async copyData() {
-    let text = 'Copied. Paste it only into the new Stress app. It holds your client secret and check-ins.';
+    let text = 'Copied. Paste it only into the new Stress app. It holds your client secret, check-ins and logs.';
     try { await navigator.clipboard.writeText(pack(data, secret())); } catch { text = 'Copying was blocked. Please try again.'; }
     tell(text);
   },
@@ -226,7 +226,8 @@ const actions = {
     if (!given) { tell('That isn’t the text from your old app. Please copy it there again.'); return; }
     const known = new Set(given.checkIns.map((c) => c.t));
     const checkIns = [...given.checkIns, ...data.checkIns.filter((c) => !known.has(c.t))].sort((a, b) => a.t - b.t);
-    data = { ...data, ...given.about, checkIns };
+    const mine = (field, by) => [...given[field], ...data[field].filter((x) => !given[field].some((y) => y[by] === x[by]))];
+    data = { ...data, ...given.about, checkIns, drinks: mine('drinks', 'id'), plans: mine('plans', 'date') };
     save();
     if (data.clientId && given.secret) setSecret(data.clientId, given.secret);
     compute();
@@ -247,7 +248,7 @@ const actions = {
     if (takeAbout('body-')) render();
   },
   wipe() {
-    if (!confirm('Delete all scores and check-ins on this phone? Your data at Google is not touched.')) return;
+    if (!confirm('Delete all scores, check-ins and logs on this phone? Your data at Google is not touched.')) return;
     signOut();
     localStorage.removeItem(STORE);
     data = load();
@@ -261,7 +262,7 @@ const actions = {
     ui.sheet = !ui.sheet;
     ui.saved = null;
     render();
-    document.querySelector(ui.sheet ? '[data-feel]' : '.add')?.focus({ preventScroll: true });
+    document.querySelector(ui.sheet ? '.sheet [aria-pressed=true]' : '.add')?.focus({ preventScroll: true });
   },
   undo() {
     const last = data.checkIns.findLastIndex((c) => (ui.saved ? c.t === ui.saved : dayOf(c.t, data.days) === today()));
@@ -319,6 +320,7 @@ const taps = {
   range: choose('range', Number),
   pick: choose('pick'),
   debt: choose('pick'), // the same day, tapped on the sleep debt
+  bed: choose('pick'), // or on the bedtimes
   week: choose('week'),
   cell: choose('cell', (v) => [v.split(',')[0], Number(v.split(',')[1])]),
   weight: choose('weight'),
@@ -326,6 +328,8 @@ const taps = {
   study: toggle('study'),
   row: toggle('row'),
   nights: toggle('nights'),
+  more: toggle('more'),
+  log: choose('log'),
   adjust(value) { data.adjust = value === 'tuned'; compute(); save(); render(); },
   feel(value) {
     // Tapping another feeling right away corrects the first one.
@@ -336,6 +340,16 @@ const taps = {
     save();
     render();
   },
+  drink(what) { const t = Date.now(); data.drinks.push({ id: t, t, what }); save(); render(); },
+  undrink(id) { data.drinks = data.drinks.filter((d) => d.id !== Number(id)); save(); render(); },
+  plan(kind) {
+    const { value } = document.getElementById('plan-date');
+    if (!/^\d{4}-\d\d-\d\d$/.test(value) || value < today()) return;
+    data.plans = [...data.plans.filter((p) => p.date !== value), { date: value, kind }];
+    save();
+    render({ keep: true });
+  },
+  unplan(date) { data.plans = data.plans.filter((p) => p.date !== date); save(); render({ keep: true }); },
   sent() { data.sentAt = Date.now(); save(); },
 };
 const ANY = Object.keys(taps).map((name) => `[data-${name}]`).join();
@@ -352,9 +366,21 @@ function tap(event) {
 app.addEventListener('click', tap);
 // The age below follows the birthday while it is being entered.
 app.addEventListener('input', ({ target }) => {
-  if (target.type !== 'date') return;
+  if (target.type === 'time') { drankAt(Number(target.id.split('-')[1]), target.value); return; }
+  if (!target.id.endsWith('birthday')) return;
   document.getElementById(target.id.replace('birthday', 'age')).textContent = ageNote(target.value, data.birthday ? '' : data.age);
 });
+/** Another time for a logged drink. One that is still to come today was yesterday. The page is not drawn again, as that would close the clock on an iPhone. */
+function drankAt(id, value) {
+  const drink = data.drinks.find((d) => d.id === id);
+  if (!drink || !/^\d\d:\d\d$/.test(value)) return;
+  const t = new Date();
+  t.setHours(...value.split(':').map(Number), 0, 0);
+  if (t > Date.now()) t.setDate(t.getDate() - 1);
+  drink.t = t.getTime();
+  save();
+  document.getElementById(`on-${id}`).textContent = whichDay(drink.t);
+}
 // The frame around the current control only helps with a keyboard, so a tap takes it away.
 addEventListener('keydown', (event) => { if (event.key === 'Tab' || event.key.startsWith('Arrow')) document.body.dataset.keys = ''; }, true);
 addEventListener('pointerdown', () => { delete document.body.dataset.keys; }, true);

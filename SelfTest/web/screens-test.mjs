@@ -19,7 +19,7 @@ const { demoData } = await import('../../web/demo.mjs');
 const { ageNote, columns, mood, page, pin, welcome } = await import('../../web/screens.mjs');
 const { glow } = await import('../../web/draw.mjs');
 const TODAY = wakingDay(Date.now());
-const VIEW = { tab: 'today', organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null, weight: 'hrv', how: null, study: null, row: null, sheet: false, saved: null };
+const VIEW = { tab: 'today', organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null, weight: 'hrv', how: null, study: null, row: null, more: null, log: 'feel', sheet: false, saved: null };
 const scored = new Map(); // scoring takes longer than drawing, so do it once for each data set
 function score(data) {
   const standard = analyze(data.days, data.age);
@@ -62,7 +62,8 @@ for (const d of cases) {
   for (const back of [0, 1, 5, 13, 24]) for (const organ of [null, 'heart', 'sleep', 'resp', 'hrv', 'rhr', 'temp']) shows(d, { picked: addDays(TODAY, -back), organ });
   for (const metric of ['stress', 'hrv', 'rhr', 'sleep']) for (const range of [14, 30]) shows(d, { tab: 'trends', metric, range, pick: addDays(TODAY, -3), cell: [addDays(TODAY, -1), 9] });
   for (const part of [null, 'sleep', 'fitness', 'pulse', 'steps']) shows(d, { tab: 'body', part });
-  for (const how of ['score', 'reading', 'day', 'night', 'sick', 'tuning', 'age']) for (const row of ['google', 'about', 'widget', 'alerts', 'data']) shows(d, { tab: 'score', how, row, weight: how === 'day' ? 'day' : 'temp' });
+  for (const log of ['feel', 'drink', 'plan']) for (const more of [null, 'sitting']) shows(d, { sheet: true, log, more, tab: more ? 'today' : 'trends' });
+  for (const how of ['score', 'reading', 'day', 'night', 'sick', 'bedtime', 'drinks', 'plan', 'tuning', 'age']) for (const row of ['google', 'about', 'widget', 'alerts', 'data']) shows(d, { tab: 'score', how, row, weight: how === 'day' ? 'day' : 'temp' });
 }
 check(wrong.length === 0, `${drawnScreens} screens drawn without holes${wrong.length ? `: ${wrong.slice(0, 5).join(' // ')}` : ''}`);
 const plain = (html) => html.replace(/<svg.*?<\/svg>/gs, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
@@ -138,11 +139,11 @@ const of = (signal) => day.night.components.find((c) => c.signal === signal).sco
 check(['hrv', 'rhr', 'sleep'].every((metric) => felt({ tab: 'trends', metric }) === of(metric)) && ['sleep', 'resp', 'hrv', 'temp'].every((organ) => felt({ organ }) === of(organ))
   && felt({ organ: 'heart' }) === Math.max(of('hrv'), of('rhr')) && felt({ tab: 'trends', metric: 'hrv', pick: addDays(TODAY, -1) }) !== of('hrv') && felt({ tab: 'body' }) < 50 && mood(screen({ ...sample(), days: {} }, { organ: 'hrv' })) == null, 'The background follows the reading that is open');
 const topics = [...ownPage.matchAll(/data-study="(\w+)"/g)].map(([, study]) => shows(sample(), { tab: 'score', study }));
-const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">[A-Z][\w ]+ (?:19|20)\d\d, /g)].map((m) => m[1]));
-check(papers.every((p) => p.length) && papers.length === 12 && new Set(papers.flat()).size === 28 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 28 studies behind the formulas');
+const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">\p{Lu}[\p{L} ]+ (?:19|20)\d\d, /gu)].map((m) => m[1]));
+check(papers.every((p) => p.length) && papers.length === 16 && new Set(papers.flat()).size === 38 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 38 studies behind the formulas');
 const origins = [...ownPage.matchAll(/data-how="(\w+)"/g)].map(([, how]) => shows(sample(), { tab: 'score', how }).match(/<p class="soft sources">(.*?)<\/p>/)?.[1] ?? '');
 const cited = origins.map((html) => [...html.matchAll(/nih\.gov\/(\d+)\//g)].map((m) => m[1]));
-check(origins.length === 10 && origins.every((html, i) => (cited[i].length ? html.startsWith('Sources: ') && new Set(cited[i]).size === cited[i].length : html.startsWith('Not from a study'))) && cited.flat().every((number) => papers.flat().includes(number)) && cited.filter((c) => c.length).length === 6, 'Every formula says which studies it rests on, or that there are none');
+check(origins.length === 13 && origins.every((html, i) => (cited[i].length ? html.startsWith('Sources: ') && new Set(cited[i]).size === cited[i].length : html.startsWith('Not from a study'))) && cited.flat().every((number) => papers.flat().includes(number)) && cited.filter((c) => c.length).length === 9, 'Every formula says which studies it rests on, or that there are none');
 check(plain(ownPage).indexOf('A guide, not a rule') > plain(ownPage).indexOf('Living with scores'), 'The note that the score is only a guide comes last');
 const whose = (nights) => {
   const d = sample();
@@ -256,12 +257,12 @@ check(![shows({ ...sample(), clientId: tag, age: tag }, { tab: 'score', row: 'go
   const text = pack(mine, 'GOCSPX-made_up-1');
   const back = unpack(`  ${text}\n`, TODAY);
   const { clientId, birthday, age, sex, adjust } = mine;
-  check(JSON.stringify(back) === JSON.stringify({ secret: 'GOCSPX-made_up-1', about: { clientId, birthday, age, sex, adjust }, checkIns: mine.checkIns }), 'Check-ins and settings arrive unchanged in a new copy of the app');
+  check(JSON.stringify(back) === JSON.stringify({ secret: 'GOCSPX-made_up-1', about: { clientId, birthday, age, sex, adjust }, checkIns: mine.checkIns, drinks: mine.drinks, plans: mine.plans }), 'Check-ins, logs and settings arrive unchanged in a new copy of the app');
   const inside = atob(text.split(':')[1]);
-  check(!/"(days|refresh|token|hrv|rhr|sleeps)"/.test(inside) && inside.length < 1000, 'The copied text holds no readings and no Google sign-in');
+  check(!/"(days|refresh|token|hrv|rhr|sleeps)"/.test(inside) && inside.length < 1500, 'The copied text holds no readings and no Google sign-in');
   const odd = (value) => unpack(`stress-data:${btoa(JSON.stringify(value))}`, TODAY);
-  const bad = odd({ clientId: '<img src=x>', secret: 'a b', birthday: '2999-01-01', age: '<b>', sex: 'x', checkIns: [[now, 9, 1], ['x', 1, 1], [now, 3, '<i>'], null, [now, 1, 500]] });
-  check(JSON.stringify(bad) === JSON.stringify({ secret: '', about: { clientId: '', birthday: '', age: '', sex: '', adjust: true }, checkIns: [{ t: now, level: 3, score: null }, { t: now, level: 1, score: null }] })
+  const bad = odd({ clientId: '<img src=x>', secret: 'a b', birthday: '2999-01-01', age: '<b>', sex: 'x', checkIns: [[now, 9, 1], ['x', 1, 1], [now, 3, '<i>'], null, [now, 1, 500]], drinks: [['<i>', now, 'coffee'], [1, now, '<b>'], [1, now, 'constructor'], [2, now, 'alcohol'], 5], plans: [['<i>', 'match'], [TODAY, 'x'], [TODAY, 'exam']] });
+  check(JSON.stringify(bad) === JSON.stringify({ secret: '', about: { clientId: '', birthday: '', age: '', sex: '', adjust: true }, checkIns: [{ t: now, level: 3, score: null }, { t: now, level: 1, score: null }], drinks: [{ id: 2, t: now, what: 'alcohol' }], plans: [{ date: TODAY, kind: 'exam' }] })
     && ['', 'hello', 'stress-data:%%', 'stress-data:bnVsbA==', btoa('{"checkIns":[]}')].every((x) => unpack(x, TODAY) === null) && odd({}) === null, 'Text from elsewhere cannot bring in anything odd');
   check(shows(sample(), { tab: 'score', row: 'data' }).includes('data-do="copyData"') && !shows({ ...sample(), show: TODAY }, { tab: 'score', row: 'data' }, { demo: true }).includes('copyData'), 'The data can be copied in the settings, but not from the sample');
   check(welcome(screen({ ...sample(), clientId: '' }, {})).includes('id="moved"') && !welcome(screen({ ...sample(), clientId }, {})).includes('id="moved"'), 'A new copy of the app offers to take the data over');
@@ -270,6 +271,28 @@ const icon = readFileSync(new URL('../../web/icon.png', import.meta.url));
 check(icon.readUInt32BE(16) === 512 && icon.readUInt32BE(20) === 512 && icon[25] === 2, 'The icon is 512 px wide and has no see-through parts, which iPhones would fill with black');
 setSecret('id', 'hidden-value');
 check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row }).includes('hidden-value')), 'The client secret never appears on the page');
+
+// Logs, bedtimes and big days
+{
+  const at = (back, h) => dayStart(addDays(TODAY, -back)) + h * H;
+  const s = { ...sample(), checkIns: [], drinks: [], plans: [] };
+  const quiet = plain(shows(s, {}) + shows(s, { tab: 'trends' }));
+  check(!/Logged:|Drinks and your nights|The 7 nights/.test(quiet) && quiet.includes('Bedtime'), 'Without logs, nothing is said about drinks or big days');
+  const ill = Object.keys(s.days).find((k) => analyze(s.days, s.age)[k].night.sick);
+  const wine = { ...s, drinks: [{ id: 1, t: dayStart(addDays(ill, -1)) + 20 * H, what: 'alcohol' }] };
+  const said = (d) => plain(shows(d, { picked: ill }));
+  check(/getting sick/i.test(said(s)) && !/getting sick/i.test(said(wine)) && said(wine).includes('You logged alcohol before it'), 'After logged alcohol, a night like that is not called an illness');
+  const party = sample();
+  for (const d of party.drinks) if (d.what === 'alcohol' && party.days[addDays(dayKey(d.t), 1)].rhr < 65) party.days[addDays(dayKey(d.t), 1)].rhr += 8;
+  const effects = plain(shows(party, { tab: 'trends' }));
+  check(/After alcohol 5 nights, \d+ without .*(ms|bpm)/.test(effects) && effects.includes('Needs 5 nights after it and 10 without.'), 'Drinks show an effect only once there are enough nights');
+  const soon = (kind, ago) => plain(shows({ ...s, plans: [{ date: addDays(TODAY, ago), kind }] }, {}));
+  check(soon('match', 3).includes('Match in 3 days') && soon('match', 3).includes('/9 h') && soon('interview', 1).includes('Interview tomorrow') && soon('interview', 1).includes('/8 h') && soon('other', 0).includes('Big day today') && !soon('exam', 8).includes('Exam') && !soon('exam', -1).includes('Exam'), 'A big day shows from a week before, with the goal for its kind, and is gone after it');
+  const logged = shows({ ...s, drinks: [{ id: 7, t: now - 60_000, what: 'coffee' }, { id: 8, t: now - 3 * 86_400_000, what: 'alcohol' }] }, { sheet: true, log: 'drink' });
+  check(logged.includes('id="drink-7"') && !logged.includes('id="drink-8"') && /last coffee by \d/.test(plain(logged)), 'The log shows the drinks of the last day, each with its time, and when caffeine is late');
+  const open = plain(shows(s, { more: 'sitting', picked: addDays(TODAY, -1) }));
+  check(open.includes('1,700 to 5,500 more steps') && open.includes('no number did') && !plain(shows(s, { picked: addDays(TODAY, -1) })).includes('1,700'), 'Sitting opens to the steps that make up for it, with the limits');
+}
 
 // A day that went on after midnight, with check-ins from both sides of it.
 {
@@ -314,11 +337,12 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   const told = (score, days) => plain(page({ ...s, results: Object.fromEntries(Array.from({ length: days }, (_, i) => [addDays(TODAY, -i), { ...s.results[TODAY], score }])) })).match(/averaged \d+ over \d+ days?, ([^.]+)/)[1];
   check(told(57, 14) === 'about your normal' && told(62, 14) === 'above your normal' && told(62, 1) === 'about your normal' && told(38, 14) === 'below your normal' && told(75, 14) === 'far above your normal', 'It takes less for the average of many days to be unusual');
 }
-// Two kinds of pulse, each with its own name.
+// The home page shows the resting pulse of the night, not a second pulse for the day.
 {
   const s = sample();
-  const [then, trend] = [plain(shows(s, { picked: addDays(TODAY, -3) })), shows(s, { tab: 'trends', metric: 'rhr' })];
-  check(/Pulse Typical while awake and still \d\d bpm/.test(then) && /Resting pulse \d\d bpm/.test(trend) && /Average resting pulse \d\d bpm/.test(trend), 'The pulse while still and the resting pulse have different names');
+  const pages = [TODAY, addDays(TODAY, -3)].map((picked) => plain(shows(s, { picked })));
+  const trend = shows(s, { tab: 'trends', metric: 'rhr' });
+  check(pages.every((html) => !html.includes('wake and still') && /Resting pulse/.test(html)) && pages[1].includes('Sitting') && /Resting pulse \d\d bpm/.test(trend) && /Average resting pulse \d\d bpm/.test(trend), 'The home page has one pulse, the resting pulse of the night');
 }
 // Skin temperature: only what is clearly warmer gets a word, and it says what else can cause it.
 {

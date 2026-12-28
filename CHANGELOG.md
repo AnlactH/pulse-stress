@@ -28,9 +28,9 @@ All notable changes to this project are documented here. The format is based on
     was updated and a sync button. Opening the page syncs after 1 minute instead of 15.
     New values show as soon as they are in, and leaving during a sync keeps them.
   - A resting pulse that Google worked out without any sleep is left out, as it is some beats higher.
-    Trends calls it "Resting pulse", as "Pulse" is the one while awake and still.
+    Trends calls it "Resting pulse". The home page no longer shows a second pulse for the day.
   - Raised starts at 75 points and calm at 25, which is one usual swing (before: 65 and 35). Before, about one in
-    four ordinary days was called stressed, now it is one in eight. An average over many days needs less.
+    four ordinary days was called stressed, now it is one in six. An average over many days needs less.
   - Sleep counts in hours against the own usual, up to the most recommended at the own age, and swings by 1.2 h
     at first (Knutson 2007, before: about 0.7 h, a guess). Before, it counted as a share of the need with sleep
     debt, so the word could contradict the hours next to it. Sleep debt no longer changes the score.
@@ -42,6 +42,18 @@ All notable changes to this project are documented here. The format is based on
     exercise at every check, so an alert no longer takes the time after a match for stress.
   - The weight of the day grows until 6 hours at rest have been measured.
   - Long high stretches are pointed out when they are rare for the person, about 1 day in 20.
+- **Bedtime, drinks and big days** in the web tracker. None of them changes the stress score.
+  - Bedtime: how far each night was from the usual one, and how many were within 30 minutes.
+  - A log for caffeine and alcohol, as Google passes on only how much was drunk, not what. After enough nights it shows
+    what each does to HRV, pulse and sleep, only if chance hardly explains it. After logged alcohol there is no illness sign.
+  - A match, exam, interview or other day shows the sleep in the week before, next to a goal.
+  - Sitting opens to a comparison with others and the steps that made up for it in a study.
+  - Checked on invented people with messy lives: drinks are compared within the same week, with weekday, bedtime and
+    exercise held the same, as stressful weeks and late nights were blamed on the drink before.
+  - A night that Google splits in two, after more than an hour awake, counts as one. Before, half of it could count as
+    calm sitting, and the bedtime was wrong. The last 35 days are worked out again once.
+  - "When it rises" names an hour only if it clearly stands out, and the fitness age a change only from 0.8 years.
+  - "Copy my data" takes the logs along. Ten more studies are listed, 38 in all.
 - **Alerts and reminders** from the widget, which looks at the score whenever iOS updates it. Alerts
   come when stress stays unusually high or an illness is likely, at most a few a day and never at
   night. Reminders show the newest score at set times. iOS keeps them, so nothing runs in between.

@@ -15,13 +15,14 @@ export function demoData() {
     const key = addDays(today, -i);
     const start = dayStart(key);
     const tense = [0, 5, 6, 12].includes(i); // stressful days
+    const drank = [19, 17, 15, 14, 9].includes(i); // nights after alcohol
     const ill = i === 13; // one night with the signs of a cold
     const wake = 7 + noise(0.4);
     const bed = -1.8 + noise(0.8) + (i === 4 ? 2.9 : 0); // once after midnight
     days[key] = {
       date: key,
-      hrv: (tense ? 45 : 58) + noise(9),
-      rhr: (tense ? 60 : ill ? 58.5 : 56) + noise(2),
+      hrv: (tense ? 45 : drank ? 50 : 58) + noise(9),
+      rhr: (tense ? 60 : ill ? 58.5 : drank ? 58.5 : 56) + noise(2),
       resp: (ill ? 15.2 : 14.4) + noise(0.5),
       temp: (ill ? 34.8 : 34.2) + noise(0.4),
       vo2: 44 + noise(0.6),
@@ -61,6 +62,8 @@ export function demoData() {
     checkIns.unshift({ t: start + 15.2 * H, level: tense ? 5 : hrv < 56 ? 3 : hrv < 60 ? 2 : 1, score: null });
     if (tense) checkIns.unshift({ t: start + 10.9 * H, level: 4, score: null });
   }
+  const at = (ago, h, what, n) => ({ id: n + 1, t: dayStart(addDays(today, -ago)) + h * H, what });
+  const drinks = [[20, 20, 'alcohol'], [18, 21, 'alcohol'], [16, 20.5, 'alcohol'], [15, 21, 'alcohol'], [10, 20, 'alcohol'], [10, 21.5, 'alcohol'], [13, 16, 'coffee'], [7, 15.5, 'coffee'], [1, 8.5, 'coffee'], [1, 15, 'coffee']].map((d, n) => at(...d, n));
   // Before noon there is little to see for today yet.
-  return { clientId: '', birthday: `${today.slice(0, 4) - 38}${today.slice(4, 8)}01`, age: '38', sex: '', adjust: true, days, checkIns: checkIns.sort((a, b) => a.t - b.t), syncedAt: null, show: new Date(now).getHours() < 13 ? addDays(today, -5) : today };
+  return { clientId: '', birthday: `${today.slice(0, 4) - 38}${today.slice(4, 8)}01`, age: '38', sex: '', adjust: true, days, checkIns: checkIns.sort((a, b) => a.t - b.t), drinks, plans: [{ date: addDays(today, 3), kind: 'match' }], syncedAt: null, show: new Date(now).getHours() < 13 ? addDays(today, -5) : today };
 }

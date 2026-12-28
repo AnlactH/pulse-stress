@@ -1,6 +1,7 @@
 // How accurate are the scores? Invented people whose stress is known go through the real
 // scoring. Every run draws the same people, so a change here comes from a changed formula.
 // Run: node SelfTest/web/accuracy.mjs
+import { effectOf } from '../../web/habits.mjs';
 import { HOUR, SIGNALS, WINDOW, addDays, analyze, dayStart, levelOf, mean, nightReading, percentile, readDay, sd, smoothed } from '../../web/engine.mjs';
 
 let failures = 0;
@@ -142,6 +143,54 @@ function uneven(count, stress = () => 0) {
   check(wrong.length === 0, `Whatever is called better or worse than usual also shows it in its numbers (${wrong.length} of ${(few.length + many.length + tense.length) * 5} don't)`);
   const fortnights = people(40, () => mean(Object.values(analyze(uneven(60), '', null, addDays(FIRST, 46))).map((r) => r.score)));
   check(sd(fortnights) < 8 && Math.abs(mean(fortnights) - 50) < 3, `The average of 14 ordinary days is ${mean(fortnights).toFixed(0)}, give or take ${sd(fortnights).toFixed(1)}`);
+}
+
+// What does alcohol do to someone's nights? Mostly drunk on the evenings before a weekend morning, when people also sleep in.
+{
+  /** `weeks` are when someone is stressed and drinks more often. */
+  const after = (rise, fall, weeks = () => false) => people(100, () => {
+    const days = uneven(90, (i) => (weeks(i - 1) ? 1 : 0));
+    for (const d of Object.values(days)) delete d.rest; // only the nights matter here
+    const drinks = [];
+    for (let i = 20; i < 89; i++) {
+      if (random() > (weeks(i) || i % 7 > 3 ? 0.45 : 0.1)) continue;
+      drinks.push({ id: i, t: dayStart(addDays(FIRST, i)) + 21 * HOUR, what: 'alcohol' });
+      const night = days[addDays(FIRST, i + 1)];
+      night.rhr += rise;
+      night.hrv = Math.round(night.hrv * fall);
+    }
+    return effectOf('alcohol', days, analyze(days), drinks);
+  }).filter((e) => e?.parts.length);
+  const told = (all, test) => share(all, (e) => e.parts.some((p) => p.clear && test(p)));
+  const [nothing, tense, real] = [after(0, 1), after(0, 1, (i) => Math.floor(i / 7) % 3 === 0), after(3, 0.89)];
+  const size = mean(real.map((e) => e.parts.find((p) => p.signal === 'rhr').by));
+  check(told(nothing, () => true) < 6 && told(tense, () => true) < 10 && told(real, (p) => p.signal === 'rhr' && p.by > 0) > 65 && Math.abs(size - 3) < 0.4, `A drink that does nothing gets a number for ${show(told(nothing, () => true))} of people, ${show(told(tense, () => true))} if they drink in stressful weeks. One that raises the pulse by 3 is found in ${show(told(real, (p) => p.signal === 'rhr'))}, on average as ${size.toFixed(1)}`);
+}
+
+// How exact is a score? The same day, measured twice by a band that errs as wrist bands do: HRV by 10%, the
+// resting pulse by 1.2 bpm (Dial 2025 has 8 to 16% and about 3% for watches). And which hours are said to stand out?
+{
+  const { columns, standOut } = await import('../../web/screens.mjs');
+  const pairs = people(120, () => {
+    const days = uneven(45);
+    const date = addDays(FIRST, 44);
+    const read = () => {
+      const [d, all] = [days[date], 0.7 * bell()];
+      const again = { ...d, hrv: d.hrv * Math.exp(0.1 * bell()), rhr: Math.round(d.rhr + 1.2 * bell()), resp: d.resp + 0.3 * bell(), temp: d.temp + 0.08 * bell(), sleeps: d.sleeps.map((s) => ({ ...s, asleep: s.asleep + 22 * bell() })), rest: d.rest.map((w) => ({ ...w, bpm: w.bpm + all + 1.5 * bell() })) };
+      return analyze({ ...days, [date]: again }, '', null, date)[date].score;
+    };
+    return read() - read();
+  });
+  const exact = sd(pairs) / Math.SQRT2;
+  check(exact < 10, `The same day measured twice gives scores that differ by ${exact.toFixed(1)} points, give or take`);
+  const hoursOf = (more) => people(120, () => {
+    const days = uneven(35);
+    for (let i = 28; i < 35; i++) for (const w of days[addDays(FIRST, i)].rest) if (w.slot >= 60 && w.slot < 64) w.bpm += more;
+    const res = analyze(days, '', null, addDays(FIRST, 28));
+    return standOut(Array.from({ length: 7 }, (_, i) => { const all = columns(res[addDays(FIRST, 28 + i)]); return Array.from({ length: 18 }, (_, h) => { const v = all.slice(h * 4, h * 4 + 4).filter(Boolean); return v.length ? mean(v.map((w) => w.score)) : null; }); }));
+  });
+  const [none, clear] = [hoursOf(0), hoursOf(7)];
+  check(share(none, (r) => r.high != null || r.low != null) < 12 && share(clear, (r) => r.high === 9) > 85, `An hour is said to stand out in ${show(share(none, (r) => r.high != null || r.low != null))} of weeks in which none does, and found in ${show(share(clear, (r) => r.high === 9))} when it is 7 bpm higher`);
 }
 
 // The pulse at rest, on days by the minute whose true pulse while sitting is known. They have walks,

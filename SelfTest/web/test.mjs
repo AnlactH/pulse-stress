@@ -3,6 +3,7 @@
 import { SIGNALS, addDays, agreement, analyze, combine, dayKey, dayOf, dayStart, heartMinutes, levelOf, mean, measuredAt, momentAt, normal, readDay, scoreOf, sitting, strainOf, swing, wakingDay } from '../../web/engine.mjs';
 import { AGE_DAYS, AGE_WEEKS, NEED, fitnessAge, fitnessTrend, learnMix, typicalFitness } from '../../web/personal.mjs';
 import { fake, fakeHealth } from './fake-health.mjs';
+import { bedAndRise, drankBefore, effectOf, nextPlan, rhythm as bedtimes, weekBefore } from '../../web/habits.mjs';
 
 let failures = 0;
 const check = (ok, name) => { console.log(`${ok ? '✓' : '✗'} ${name}`); if (!ok) failures++; };
@@ -554,6 +555,44 @@ check(signedIn(), 'Without a lasting sign-in, the current hour is still used');
 await lasting({ access_token: 'A1', refresh_token: 'R1', expires_in: 3599, scope });
 signOut();
 check(![...saved.values()].join().match(/hush|R1|A1/), 'Deleting everything removes the sign-in');
+
+// Bedtimes, drinks and big days
+{
+  const H = 3_600_000;
+  const day = (n) => addDays('2026-03-20', n);
+  const night = (n, from, to, asleep = (to - from) * 54) => ({ date: day(n), sleeps: [{ start: dayStart(day(n)) + from * H, end: dayStart(day(n)) + to * H, asleep, main: true }] });
+  const made = (froms) => Object.fromEntries(froms.map((from, n) => [day(n), night(n, from, 7)]));
+  const close = (a, b) => Math.abs(a - b) < 0.02;
+  const usual = bedtimes(made([-1, -0.5, 0.25, -0.75, -0.5, 1, -0.5]), day(6));
+  check(close(usual.bed, -0.5) && close(usual.rise, 7) && usual.nights.map((n) => n.off).join() === '-30,0,45,-15,0,90,0' && usual.onTime === 5, 'The usual bedtime is right around midnight, and 30 minutes either way are on time');
+  check(bedtimes(made([-1, -1, -1, -1]), day(3)) === null && bedtimes({}, day(0)) === null, 'There is no usual bedtime before the fifth night');
+  const abroad = { sleeps: [{ start: Date.UTC(2026, 2, 21, 22, 30), end: Date.UTC(2026, 2, 22, 6), asleep: 420, main: true, zone: [60, 60] }] };
+  check(close(bedAndRise(abroad).bed, -0.5) && close(bedAndRise(abroad).rise, 7), 'A bedtime is the time on the clock where the user was');
+  check(bedAndRise({ sleeps: [{ start: 0, end: 2 * H, asleep: 110, main: true }] }) === null && bedAndRise({}) === null, 'A nap is no bedtime');
+  const part = (from, to, main) => ({ start: dayStart(day(1)) + from * H, end: dayStart(day(1)) + to * H, asleep: (to - from) * 55, main });
+  const whole = { date: day(1), sleeps: [part(-1, 8, true)] };
+  const split = { date: day(1), sleeps: [part(-1, 2.5, false), part(3.7, 8, true)] };
+  check(close(bedAndRise(split).bed, -1) && close(bedAndRise(split).rise, 8), 'A night that Google splits in two is one night');
+  const nap = { date: day(1), sleeps: [part(-1, 7, true), part(8.5, 9.5, false), part(15, 16, false)] };
+  check(close(bedAndRise(nap).rise, 7), 'A nap after getting up does not belong to the night');
+  const before = { date: day(0), rhr: 55, workouts: [], sleeps: [{ start: dayStart(day(0)) - H, end: dayStart(day(0)) + 7 * H, asleep: 440, main: true }] };
+  const [pulse, sat] = [[], [[dayStart(day(0)) + 8 * H, dayStart(day(1)) + 8 * H]]];
+  for (let t = dayStart(day(0)) + 7 * H; t < dayStart(day(1)) + 8 * H; t += 60_000) pulse.push([t, 70]);
+  const both = [whole, split].map((next) => JSON.stringify([readDay(before, next, pulse, [[dayStart(day(0)) + 9 * H, 50]], 190, sat), sitting(before, next, sat, [])]));
+  check(both[0] === both[1], 'No part of a split night counts as sitting still in the evening');
+  const days = made([-1, -1, -1]);
+  const drink = (n, h, what) => ({ id: n * 100 + h, t: dayStart(day(n)) + h * H, what });
+  const found = drankBefore(days, [drink(0, 12, 'coffee'), drink(0, 15, 'coffee'), drink(0, 9.5, 'strong'), drink(0, 10.5, 'strong'), drink(0, 21, 'alcohol'), drink(1, 21, 'alcohol')], day(1));
+  check(found.caffeine.length === 2 && found.alcohol.length === 1, 'A coffee counts as late from 8.8 hours before bed, a pre-workout from 13.2');
+  const late = { [day(0)]: night(0, -1, 7), [day(1)]: night(1, 2, 9) };
+  check(drankBefore(late, [{ id: 1, t: dayStart(day(1)) + H, what: 'alcohol' }], day(1)).alcohol.length === 1, 'A drink after midnight belongs to the night that follows');
+  check(effectOf('alcohol', days, analyze(days), []) === null && effectOf('alcohol', days, analyze(days), [drink(0, 21, 'alcohol')]).parts.length === 0, 'A few nights say nothing about a drink');
+  const plans = [{ date: day(9), kind: 'exam' }, { date: day(5), kind: 'match' }];
+  check(nextPlan(plans, day(1)).kind === 'match' && nextPlan(plans, day(6)).kind === 'exam' && nextPlan(plans, day(10)) === null && nextPlan([plans[0]], day(1)) === null, 'The next big day counts from a week before');
+  const week = made(Array(8).fill(-1));
+  const [match, exam] = ['match', 'exam'].map((kind) => weekBefore(week, { date: day(9), kind }, day(7), 24));
+  check(match.goal === 540 && exam.goal === 480 && match.nights.length === 5 && match.average === 432 && close(match.bed, 7 - 9 / 0.9), 'The week before a match has the goal of 9 hours, others 8, with the bedtime for it');
+}
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL TESTS PASSED');
 process.exit(failures ? 1 : 0);

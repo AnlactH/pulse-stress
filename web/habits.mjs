@@ -1,0 +1,144 @@
+// Bedtime, drinks and the nights before a big day. None of it changes the stress score.
+// It only compares the user with their own nights, and says what studies found.
+
+import { HOUR, addDays, dayOf, dayStart, mainSleep, mean, nightValue, percentile, sleepNeed, sleepRange } from './engine.mjs';
+
+const MIN = 60_000;
+const middle = (values) => percentile(values, 0.5);
+
+// MARK: Bedtime
+
+export const ON_TIME = 30; // minutes around the usual bedtime that count as on time (Faust 2020)
+export const FEWEST = 5; // nights until there is a usual
+const USUAL = 30; // days that the usual bedtime looks back, so that it follows a new timetable
+const SHORTEST_NIGHT = 3 * HOUR; // a nap on a day without a night is no bedtime
+
+/** Hours on the clock where the user was. `zone` is minutes ahead of UTC, without it the phone's own. */
+function clockAt(t, zone) {
+  const d = new Date(t);
+  return zone == null ? d.getHours() + d.getMinutes() / 60 : ((((t / MIN + zone) % 1440) + 1440) % 1440) / 60;
+}
+
+/** When the night before a day began and ended, in hours from midnight: 23:30 is -0.5. */
+export function bedAndRise(day) {
+  const night = mainSleep(day);
+  if (!night || night.end - night.start < SHORTEST_NIGHT) return null;
+  const rise = clockAt(night.end, night.zone?.[1]);
+  const bed = clockAt(night.start, night.zone?.[0]);
+  return { bed: bed + 24 * Math.round((rise - (night.end - night.start) / HOUR - bed) / 24), rise, still: night.asleep / ((night.end - night.start) / MIN) };
+}
+
+/**
+ * How regular the bedtimes were. The usual one is the middle of the last 30 days up to `key`.
+ * @returns {{bed, rise, still, nights: {date, bed, rise, off}[], onTime: number} | null} the usual clock times, the share of
+ *   the time in bed asleep, and the nights of the last `count` days. `off` is in minutes, later is positive.
+ */
+export function rhythm(days, key, count = 14) {
+  const known = Array.from({ length: USUAL }, (_, i) => addDays(key, i - USUAL + 1)).map((date) => ({ date, ...bedAndRise(days[date]) })).filter((n) => n.bed != null);
+  if (known.length < FEWEST) return null;
+  const [bed, rise, still] = ['bed', 'rise', 'still'].map((what) => middle(known.map((n) => n[what])));
+  const nights = known.filter((n) => n.date > addDays(key, -count)).map((n) => ({ date: n.date, bed: n.bed, rise: n.rise, off: Math.round((n.bed - bed) * 60) }));
+  return { bed, rise, still, nights, onTime: nights.filter((n) => Math.abs(n.off) <= ON_TIME).length };
+}
+
+// MARK: Drinks, {id, t, what}
+
+/** `clear` is how many hours before bed it no longer shortens sleep (Gardiner 2023). */
+export const DRINKS = {
+  coffee: { name: 'Coffee', size: '100 mg caffeine', kind: 'caffeine', clear: 8.8 },
+  strong: { name: 'Pre‑workout', size: '200 mg caffeine', kind: 'caffeine', clear: 13.2 },
+  alcohol: { name: 'Alcohol', size: '1 drink', kind: 'alcohol' },
+};
+export const WITH = 5; // nights after a drink
+export const WITHOUT = 10; // and others that a comparison needs
+
+/** What was logged on the day before a night: all alcohol, and caffeine that was too close to bed. */
+export function drankBefore(days, drinks, key) {
+  const bed = mainSleep(days[key])?.start;
+  const noon = dayStart(key) - 12 * HOUR; // a waking day never starts or ends further away than this
+  const all = drinks.filter((d) => Math.abs(d.t - noon) < 24 * HOUR && dayOf(d.t, days) === addDays(key, -1) && !(d.t >= bed));
+  return {
+    alcohol: all.filter((d) => DRINKS[d.what].kind === 'alcohol'),
+    caffeine: all.filter((d) => DRINKS[d.what].kind === 'caffeine' && bed - d.t < DRINKS[d.what].clear * HOUR),
+  };
+}
+
+/**
+ * How much of `y` goes with the first column of `x`, with the other columns held the same, and whether that is
+ * more than chance allows (least squares, each column first cleared of what the ones after it explain).
+ * @param rows [{x: number[], y: number}]
+ */
+function shareOf(rows, limit) {
+  const list = (k) => rows.map((r) => r.x[k]);
+  const dot = (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0);
+  const clean = (v, others) => others.reduce((left, o) => { const by = dot(left, o) / dot(o, o); return left.map((a, i) => a - by * o[i]); }, v);
+  const others = [rows.map(() => 1)];
+  for (let k = rows[0].x.length - 1; k > 0; k--) {
+    const raw = list(k);
+    const own = clean(raw, others);
+    if (dot(own, own) > 1e-6 * Math.max(dot(raw, raw), 1)) others.push(own); // otherwise the rest says it already
+  }
+  const x = clean(list(0), others);
+  const y = clean(rows.map((r) => r.y), others);
+  const spread = dot(x, x);
+  const free = rows.length - others.length - 1;
+  if (spread < 1 || free < FREE) return null; // drinks only came together with something else
+  const by = dot(x, y) / spread;
+  const error = Math.sqrt(y.reduce((a, v, i) => a + (v - by * x[i]) ** 2, 0) / free / spread);
+  return { by, clear: Math.abs(by) > limit * (1 + (limit ** 2 + 1) / (4 * free) + (5 * limit ** 4 + 16 * limit ** 2 + 3) / (96 * free ** 2)) * error }; // Student's t
+}
+const FREE = 8; // nights beyond what the comparison itself uses up
+const SURE = 2.81; // a difference that chance alone makes once in 200 comparisons
+
+/**
+ * What alcohol or late caffeine does to the user's nights. Nights count from the first one logged, as
+ * nobody knows what was drunk before. They are compared within the same week, so that stressful
+ * weeks don't get mixed in, and with the weekday, the bedtime and the exercise held the same.
+ * @returns {{kind, after, other, parts: {signal, by, clear}[]} | null} `by` in ms, bpm and hours
+ */
+export function effectOf(kind, days, results, drinks) {
+  const first = drinks.filter((d) => DRINKS[d.what].kind === kind).map((d) => dayOf(d.t, days)).sort()[0];
+  if (!first) return null;
+  const nights = Object.keys(results).filter((k) => k > first && results[k].night.components.length).map((k) => ({ k, bed: bedAndRise(days[k])?.bed })).filter((n) => n.bed != null).map(({ k, bed }) => {
+    const count = Math.round((dayStart(k) - dayStart(first)) / (24 * HOUR));
+    const load = (days[addDays(k, -1)]?.sport ?? []).reduce((a, x) => a + (x.load ?? 0), 0) / 100;
+    return { parts: results[k].night.components, after: drankBefore(days, drinks, k)[kind].length > 0, bed, load, week: Math.floor((count - 1) / 7), weekday: new Date(dayStart(k)).getDay() };
+  });
+  const after = nights.filter((n) => n.after).length;
+  const found = { kind, after, other: nights.length - after, parts: [] };
+  if (after < WITH || found.other < WITHOUT) return found;
+  const weeks = [...new Set(nights.map((n) => n.week))].slice(1);
+  for (const signal of ['hrv', 'rhr', 'sleep']) {
+    const read = nights.map((n) => ({ ...n, ...n.parts.find((c) => c.signal === signal) })).filter((n) => n.value != null);
+    const drank = read.filter((n) => n.after).length;
+    if (drank < WITH || read.length - drank < WITHOUT) continue;
+    const told = shareOf(read.map((n) => ({
+      // Going to bed later is part of what a drink does to the hours of sleep, but not of what it does to the pulse.
+      x: [Number(n.after), signal === 'sleep' ? 0 : n.bed, n.load, ...[1, 2, 3, 4, 5, 6].map((d) => Number(n.weekday === d)), ...weeks.map((w) => Number(n.week === w))],
+      y: signal === 'hrv' ? Math.log(n.value) : n.value,
+    })), SURE);
+    found.parts.push({ signal, clear: Boolean(told?.clear), by: !told ? 0 : signal === 'hrv' ? middle(read.map((n) => n.value)) * (Math.exp(told.by) - 1) : told.by });
+  }
+  return found;
+}
+
+// MARK: Big days, {date, kind}
+
+export const PLANS = { match: 'Match', exam: 'Exam', interview: 'Interview', other: 'Big day' };
+export const WEEK = 7; // nights before that count
+
+/** The next big day within a week, seen from a day. */
+export const nextPlan = (plans, key) => plans.filter((p) => p.date >= key && p.date <= addDays(key, WEEK)).sort((a, b) => (a.date < b.date ? -1 : 1))[0] ?? null;
+
+/**
+ * The seven nights before a big day, as far as they are over on the day `key`.
+ * @returns {{goal, nights: number[], average, bed}} in minutes, naps included. The goal for a match is the
+ *   most that is recommended at the age, which is what players aimed for (Schwartz 2015), otherwise the
+ *   middle. `bed` is the bedtime for it when getting up as usual, in hours from midnight.
+ */
+export function weekBefore(days, plan, key, age) {
+  const goal = plan.kind === 'match' ? sleepRange(age)[1] * 60 : sleepNeed(age);
+  const nights = Array.from({ length: WEEK }, (_, i) => addDays(plan.date, i - WEEK + 1)).filter((k) => k <= key).map((k) => nightValue(days[k], 'sleep')).filter((v) => v != null).map((h) => h * 60);
+  const usual = rhythm(days, key);
+  return { goal, nights, average: nights.length ? mean(nights) : null, bed: usual && usual.rise - goal / 60 / usual.still, rise: usual?.rise ?? null };
+}

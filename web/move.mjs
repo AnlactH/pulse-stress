@@ -4,15 +4,18 @@
 // The readings are left out, because they load again from Google. So is the Google sign-in:
 // with it, the copied text alone would open the health data.
 
+import { DRINKS, PLANS } from './habits.mjs';
 import { ageOn } from './personal.mjs';
 
 const MARK = 'stress-data:';
 const time = (t) => Number.isFinite(t) && t > 0;
 
+const rows = (list) => (Array.isArray(list) ? list.filter(Array.isArray) : []);
+
 /** The text to copy. */
 export function pack(data, secret) {
-  const { clientId, birthday, age, sex, adjust, checkIns } = data;
-  return MARK + btoa(JSON.stringify({ clientId, secret: secret ?? '', birthday, age, sex, adjust, checkIns: checkIns.map((c) => [c.t, c.level, c.score]) }));
+  const { clientId, birthday, age, sex, adjust, checkIns, drinks, plans } = data;
+  return MARK + btoa(JSON.stringify({ clientId, secret: secret ?? '', birthday, age, sex, adjust, checkIns: checkIns.map((c) => [c.t, c.level, c.score]), drinks: drinks.map((d) => [d.id, d.t, d.what]), plans: plans.map((p) => [p.date, p.kind]) }));
 }
 
 /** What the text holds, or null if it is not one of ours. Anything odd in it is left out. */
@@ -33,5 +36,8 @@ export function unpack(text, day) {
     checkIns: given.checkIns
       .filter((c) => Array.isArray(c) && time(c[0]) && [1, 2, 3, 4, 5].includes(c[1]))
       .map(([t, level, score]) => ({ t, level, score: score >= 0 && score <= 100 && score !== null ? Number(score) : null })),
+    // Texts from before there were logs have none.
+    drinks: rows(given.drinks).filter(([id, t, what]) => time(id) && time(t) && Object.hasOwn(DRINKS, what)).map(([id, t, what]) => ({ id, t, what })),
+    plans: rows(given.plans).filter(([date, kind]) => /^\d{4}-\d\d-\d\d$/.test(date) && Object.hasOwn(PLANS, kind)).map(([date, kind]) => ({ date, kind })),
   };
 }

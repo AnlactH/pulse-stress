@@ -179,10 +179,25 @@ export function smoothed(minutes) {
 
 export const heartMinutes = (samples) => smoothed(minuteMeans(samples));
 
+/**
+ * The night before a day. Google ends a sleep when someone is awake for more than an hour, so the parts
+ * around the main one belong to it, if the time awake was at most two hours and shorter than the part.
+ */
 export const mainSleep = (day) => {
   const all = day?.sleeps ?? [];
-  return all.find((s) => s.main) ?? [...all].sort((a, b) => b.asleep - a.asleep)[0] ?? null;
+  let night = all.find((s) => s.main) ?? [...all].sort((a, b) => b.asleep - a.asleep)[0] ?? null;
+  const belongs = (s) => {
+    const gap = s.end <= night.start ? night.start - s.end : s.start - night.end;
+    return gap >= 0 && gap <= 2 * HOUR && gap < s.end - s.start;
+  };
+  for (let part = night && all.find(belongs); part; part = all.find(belongs)) {
+    const [first, last] = part.start < night.start ? [part, night] : [night, part];
+    night = { start: first.start, end: last.end, asleep: first.asleep + last.asleep, main: true, ...(first.zone && last.zone && { zone: [first.zone[0], last.zone[1]] }) };
+  }
+  return night;
 };
+/** The sleeps of a day that are not part of the night. */
+const naps = (day, night) => (day.sleeps ?? []).filter((s) => s.start < night.start || s.end > night.end);
 
 /** How far the pulse is on its way from resting to the highest, from 0 to 1. */
 const effort = (bpm, resting, maxHR) => clamp((bpm - resting) / Math.max(maxHR - resting, 1), 0, 1);
@@ -255,7 +270,7 @@ export function readDay(day, nextDay, heart, steps, maxHR, still = []) {
   }
   const sport = exercise(day, nextDay, heart, perMinute, maxHR, still);
   const excluded = [
-    ...(day.sleeps ?? []).filter((s) => s !== main).map((s) => [s.start, s.end + SETTLE_SLEEP]),
+    ...(main ? naps(day, main) : []).map((s) => [s.start, s.end + SETTLE_SLEEP]),
     ...sport.map((x) => [x.start, x.end + Math.min(SETTLE_WORKOUT, x.end - x.start)]),
   ];
   const moving = new Set();
@@ -294,7 +309,7 @@ export function sitting(day, nextDay, still, sport = []) {
   if (!main || !still.length) return null;
   const to = mainSleep(nextDay)?.start ?? dayStart(addDays(day.date, 1));
   const shared = (a, b, c, d) => Math.max(0, Math.min(b, d) - Math.max(a, c));
-  const other = [...day.sleeps.filter((s) => s !== main), ...sport]; // resting between two sets is no sitting
+  const other = [...naps(day, main), ...sport]; // resting between two sets is no sitting
   return Math.round(still.reduce((sum, [a, b]) => {
     const [x, y] = [Math.max(a, main.end), Math.min(b, to)];
     return y > x ? sum + y - x - other.reduce((n, s) => n + shared(x, y, s.start, s.end), 0) : sum;

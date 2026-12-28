@@ -10,7 +10,7 @@ const FIRST_NIGHTS = 92; // as long as there is nothing older, as the score also
 const KEPT_DAYS = 120;
 const STEP_DAYS = 90; // the most that Google adds up in one request
 const WAITING = 8; // days. A band keeps its readings for about a week, so until then they can still arrive
-export const RULES = 3; // goes up when quarter hours are worked out differently, so they are loaded again
+export const RULES = 4; // goes up when quarter hours are worked out differently, so they are loaded again
 
 // MARK: Requests
 
@@ -132,7 +132,9 @@ export function parseSleep(p) {
     .filter((s) => ['LIGHT', 'DEEP', 'REM', 'ASLEEP'].includes(s.type))
     .reduce((a, s) => a + (Date.parse(s.endTime) - Date.parse(s.startTime)) / 60_000, 0);
   const asleep = number(p.summary?.minutesAsleep) ?? (staged || ((end - start) / 60_000) * 0.92);
-  return { start, end, asleep, main: p.metadata?.mainSleep === true };
+  // Minutes ahead of UTC where the user was, so that a bedtime stays the same after a flight.
+  const zone = [p.interval.startUtcOffset, p.interval.endUtcOffset].map((v) => parseFloat(v) / 60);
+  return { start, end, asleep, main: p.metadata?.mainSleep === true, ...(zone.every(Number.isFinite) && { zone }) };
 }
 
 /** "Tennis", or null when Google doesn't say what it was. */
