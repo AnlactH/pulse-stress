@@ -54,8 +54,10 @@ All notable changes to this project are documented here. The format is based on
     calm sitting, and the bedtime was wrong. The last 35 days are worked out again once.
   - "When it rises" names an hour only if it clearly stands out, and the fitness age a change only from 0.8 years.
   - "Copy my data" takes the logs along. Twelve more studies are listed, 40 in all.
-- **Caffeine in you**, a card on the home page while any is left: how many mg are in the body now, how
+- **Caffeine**, a card on the home page while any is left: how many mg are in the body now, how
   fast that falls, the whole day as a chart to slide along, and how much will be left at the usual bedtime.
+  - A green zone shows how much is fine for sleep, and the hours that reach it are green too. The marker
+    is the one of "Through the day" and vibrates the same way. It stays at the present until it is moved.
   - Height, weight and anything that slows caffeine down can be entered in Settings, next to birthday and
     sex. They are only used here, and only what is entered is used; the rest is a typical adult.
   - How fast it leaves is worked out as body water (Watson 1980) divided by how fast the liver breaks it

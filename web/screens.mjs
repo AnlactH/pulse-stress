@@ -4,7 +4,7 @@ import { FULL_DAY, HOUR, SIGNALS, addDays, agreement, dayKey, dayOf, dayStart, d
 import { awaitingCode, redirectURI, secret, staysSignedIn } from './health.mjs';
 import { AGE_DAYS, AGE_SETTLED, AGE_WEEKS, NEED, YOUNGEST, ageOn, enoughSteps, fitnessAge, fitnessTrend } from './personal.mjs';
 import { DRINKS, FEWEST, HABITS, ON_TIME, PLANS, TYPICAL, WEEK, WITH, WITHOUT, amountFor, amountOf, bodyWater, caffeineOf, drankBefore, effectOf, highest, hoursBefore, leftAt, nextPlan, rhythm, weekBefore } from './habits.mjs';
-import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, tip, tipWidth } from './draw.mjs';
+import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, shape, tip, tipWidth } from './draw.mjs';
 
 export const FIRST = 6; // the day is shown from this hour to midnight, or later on a late night
 const COLUMNS = (24 - FIRST) * 4;
@@ -167,7 +167,12 @@ function scoreCard(s) {
   return card('activity', 'Stress score', when, `<div class="amount"><span><span class="big">${Math.round(day.score)}</span><span class="of"> /100</span></span><p class="soft">${parts} • Your normal is 50</p></div>${week(s)}`);
 }
 
-const TIP = 122; // width of the label on the day chart
+// The marker that follows a finger: a line and a label, each moved by its own place in percent of the chart.
+const TIP = 122;
+const MARKER = `<svg class="pin" viewBox="0 0 306 148" aria-hidden="true"><line x1="0" x2="0" y1="38" y2="125" stroke="#fff" stroke-dasharray="3 3"/></svg>
+      <svg class="pin" viewBox="0 0 306 148" aria-hidden="true">${tip(TIP / 2, TIP, 306, '', '')}</svg>`;
+const along = (x) => ({ line: f1((x / 306) * 100), label: f1((clamp(x - TIP / 2, 0, 306 - TIP) / 306) * 100) });
+
 const dayChart = (s) => {
   const key = s.ui.picked;
   const day = s.results[key];
@@ -184,13 +189,12 @@ const dayChart = (s) => {
   const drank = s.data.drinks.filter((d) => dayOf(d.t, s.data.days) === key).sort((a, b) => a.t - b.t).map((d) => `${amountOf(d.what, d.amount)}${d.what === 'caffeine' ? ' caffeine' : ''} at ${clock(d.t)}`);
   const long = day.daytime.episodes.map((e) => `${clock(e.start)} to ${clock(e.end)}`);
   return card('clock', 'Through the day', `<span class="key"><svg width="18" height="2" viewBox="0 0 18 2" aria-hidden="true"><line x2="18" y1="1" y2="1" stroke="#fff" stroke-opacity=".7" stroke-dasharray="2 4"/></svg>Your normal</span>`,
-    `<div class="slider" id="slider"><svg id="day" viewBox="0 0 306 148" tabindex="0" role="slider" aria-label="Time of day" aria-valuemin="0" aria-valuemax="${all.length - 1}" aria-valuenow="0">
+    `<div class="slider" data-marker="day"><svg id="day" viewBox="0 0 306 148" tabindex="0" role="slider" aria-label="Time of day" aria-valuemin="0" aria-valuemax="${all.length - 1}" aria-valuenow="0">
       ${bands}<g transform="translate(0 40)">${matrix(all.map((w) => w?.score ?? null), pitch, Math.round(85 / pitch))}</g>
       <line x1="0" x2="306" y1="82.5" y2="82.5" stroke="#fff" stroke-opacity=".5" stroke-dasharray="2 4"/>
       ${checks.map((at) => `<circle cx="${f1(at)}" cy="131" r="3.4" fill="var(--pick)"/>`).join('')}${labels}</svg>
-      <svg class="pin" viewBox="0 0 306 148" aria-hidden="true"><line x1="0" x2="0" y1="38" y2="125" stroke="#fff" stroke-dasharray="3 3"/></svg>
-      <svg class="pin" viewBox="0 0 306 148" aria-hidden="true">${tip(TIP / 2, TIP, 306, '', '')}</svg></div>
-    <div class="line soft"><span id="readout" aria-live="polite">Slide across to see any time</span>${checks.length ? '<span class="key"><i class="spot"></i>Check-in</span>' : ''}</div>
+      ${MARKER}</div>
+    <div class="line soft"><span aria-live="polite">Slide across to see any time</span>${checks.length ? '<span class="key"><i class="spot"></i>Check-in</span>' : ''}</div>
     ${long.length ? `<p>${soft('Unusually high:')} ${list(long)}.</p>` : ''}${drank.length ? `<p>${soft('Logged:')} ${list(drank)}.</p>` : ''}${done.length ? `<p>${soft('Left out as exercise:')} ${list(done.length > 4 ? [...done.slice(0, 3), `${done.length - 3} more`] : done)}.</p>` : ''}`);
 };
 
@@ -205,8 +209,7 @@ export function pin(s, column) {
   const over = during && time + 7.5 * 60_000 >= during.end;
   const [title, text] = w ? [`Stress ${Math.round(w.score)}`, `${clock(time)}, ${Math.round(w.bpm)} bpm`] : [during ? (over ? 'Settling' : during.name ?? 'Exercise') : 'No reading', clock(time)];
   return {
-    line: f1((x / 306) * 100),
-    label: f1((clamp(x - TIP / 2, 0, 306 - TIP) / 306) * 100),
+    ...along(x),
     title,
     text,
     readout: w ? 'Each column is 15 minutes' : during ? (over ? 'Your pulse was still coming down' : 'Exercise is no stress, so it is left out') : time > Date.now() ? 'Still to come' : 'Moving, asleep or not worn',
@@ -543,60 +546,83 @@ function lowEnough(cups, self, from) {
   return t;
 }
 
-/** How much caffeine is still in the body now, how fast it falls, and what is left at bedtime. */
-function caffeineCard(s) {
+/** The numbers behind the caffeine chart. Null when there is nothing to show. */
+function caffeineDay(s) {
   const now = s.now ?? Date.now();
-  if (s.ui.picked !== today()) return '';
+  if (s.ui.picked !== today()) return null;
   const self = caffeineOf(s.data);
   const cups = s.data.drinks.filter((d) => d.what === 'caffeine' && d.t > now - 48 * HOUR);
-  const mg = leftAt(cups, now, self);
   const peak = highest(cups, now, self); // right after a cup nothing of it has arrived yet
-  if (peak.mg < 1) return '';
+  if (peak.mg < 1) return null;
   // From 6 AM to 6 AM. Between 4 and 6 in the morning the new day has begun, so the window is still the old one.
   const morning = dayStart(today()) + CAF.from * HOUR;
   const begins = now < morning ? morning - 24 * HOUR : morning;
   const here = Math.floor((now - begins) / HOUR / CAF.step); // this column shows the level right now
   const at = (i) => (i === here ? now : begins + i * CAF.step * HOUR);
-  const line = Array.from({ length: CAF.columns }, (_, i) => leftAt(cups, at(i), self));
+  return { now, self, cups, peak, begins, here, at, line: Array.from({ length: CAF.columns }, (_, i) => leftAt(cups, at(i), self)) };
+}
+
+/** How much caffeine is still in the body now, how fast it falls, and what is left at bedtime. */
+export function caffeineCard(s) {
+  const day = caffeineDay(s);
+  if (!day) return '';
+  const { now, self, cups, peak, begins, here, at, line } = day;
+  const mg = line[here];
   const top = Math.max(60, ...line);
   const pitch = 306 / CAF.columns;
-  const ground = (CAF.rows - 0.5) * pitch;
-  const foot = f1(ground + pitch + 20);
-  const [past, soon, empty] = [[], [], []];
+  const ground = 40 + CAF.rows * pitch; // the label of the marker is above the chart
+  const [past, soon, fine, empty] = [[], [], [], []];
   line.forEach((v, i) => {
     const x = (i + 0.5) * pitch;
     const high = v < 1 ? 0 : clamp(Math.round((v / top) * CAF.rows), 1, CAF.rows);
-    if (!high) { empty.push([x, ground]); return; }
-    for (let r = 0; r < high; r++) (at(i) <= now ? past : soon).push([x, ground - r * pitch]);
+    if (!high) { empty.push([x, ground - pitch / 2]); return; }
+    for (let r = 0; r < high; r++) (i <= here ? past : v <= self.limit ? fine : soon).push([x, ground - (r + 0.5) * pitch]);
   });
-  const y = (v) => f1(ground + pitch / 2 - (v / top) * CAF.rows * pitch);
   const x = (t) => f1(clamp(((t - begins) / HOUR / CAF.step) * pitch, 0, 306));
-  const picked = s.ui.caf == null ? null : clamp(Math.round(s.ui.caf), 0, CAF.columns - 1);
+  const zone = Math.min((self.limit / top) * CAF.rows * pitch, CAF.rows * pitch); // low enough for sleep
   const usual = rhythm(s.data.days, today());
   const bed = usual && nextBed(usual, now);
   const night = bed && highest(cups, bed, self);
   const marks = [[6, 'start'], [12, 'middle'], [18, 'middle'], [24, 'middle'], [30, 'end']]
-    .map(([h, anchor]) => `<text x="${x(begins + (h - CAF.from) * HOUR)}" y="${foot}" text-anchor="${anchor}">${hour(h % 24)}</text>`).join('');
-  const hits = line.map((v, i) => `<rect class="hit" data-caf="${i}" x="${f1(i * pitch)}" y="0" width="${f1(pitch)}" height="${f1(ground + pitch)}"/>`).join('');
+    .map(([h, anchor]) => `<text x="${x(begins + (h - CAF.from) * HOUR)}" y="147" text-anchor="${anchor}">${hour(h % 24)}</text>`).join('');
   const drop = mg - leftAt(cups, now + HOUR, self);
   const rate = Math.round(peak.mg) > Math.round(mg) ? `Rising to ${Math.round(peak.mg)} mg by ${clock(Math.ceil(peak.t / FIVE) * FIVE)}` : `Falling ${Math.max(1, Math.round(drop))} mg an hour`;
   const over = bed && night.mg > self.limit;
   const low = over && lowEnough(cups, self, night.t);
-  const spoken = `${Math.round(mg)} mg now, ${rate.toLowerCase()}`;
-  return card('cup', 'Caffeine in you', `<span class="soft">Half gone every ${self.half.toFixed(1)} h</span>`,
+  return card('cup', 'Caffeine', `<span class="soft">Half gone every ${self.half.toFixed(1)} h</span>`,
     `<div class="line"><span class="mid">${Math.round(mg)}<small class="soft-ink"> mg</small></span><span class="soft">${rate}</span></div>
-    <div class="slider" data-slide="caf"><svg viewBox="0 0 306 ${foot}" role="img" aria-label="${spoken}">
-      ${picked == null ? '' : `<rect x="${f1(picked * pitch - pitch)}" y="0" width="${f1(pitch * 3)}" height="${f1(ground + pitch)}" rx="6" fill="#fff" fill-opacity=".12"/>`}
-      ${dots(empty, 'var(--dim)', pitch * 0.4, 0.7)}${dots(soon, 'var(--usual)', pitch * 0.62, 0.45)}${dots(past, 'var(--pick)', pitch * 0.62, 1)}
-      <line x1="0" x2="306" y1="${y(self.limit)}" y2="${y(self.limit)}" stroke="#fff" stroke-opacity=".5" stroke-dasharray="2 4"/>
-      ${bed && bed < at(CAF.columns) ? `<line x1="${x(bed)}" x2="${x(bed)}" y1="0" y2="${f1(ground + pitch)}" stroke="#fff" stroke-opacity=".5" stroke-dasharray="3 3"/>` : ''}
-      ${cups.filter((d) => d.t >= begins).map((d) => `<circle cx="${x(d.t)}" cy="${f1(ground + pitch * 0.9)}" r="3" fill="var(--pick)"/>`).join('')}
-      ${marks}${hits}</svg></div>
-    <div class="line soft"><span aria-live="polite">${picked == null ? 'Slide across to see any time' : `${picked === here ? 'Now' : clock(at(picked))}: about ${Math.round(line[picked])} mg`}</span><span class="key"><svg width="18" height="2" viewBox="0 0 18 2" aria-hidden="true"><line x2="18" y1="1" y2="1" stroke="#fff" stroke-opacity=".7" stroke-dasharray="2 4"/></svg>Fine for sleep</span></div>
+    <div class="slider" data-marker="caf"><svg id="caffeine" viewBox="0 0 306 148" tabindex="0" role="slider" aria-label="Caffeine by time" aria-valuemin="0" aria-valuemax="${CAF.columns - 1}" aria-valuenow="${here}">
+      <rect x="0" y="${f1(ground - zone)}" width="306" height="${f1(zone)}" fill="var(--low)" fill-opacity=".17"/><line x1="0" x2="306" y1="${f1(ground - zone)}" y2="${f1(ground - zone)}" stroke="var(--low)" stroke-width="1.5"/>
+      ${dots(empty, 'var(--dim)', pitch * 0.4, 0.7)}${dots(soon, 'var(--usual)', pitch * 0.62, 0.45)}${dots(fine, 'var(--low)', pitch * 0.62)}${dots(past, 'var(--pick)', pitch * 0.62)}
+      ${bed && bed < begins + 24 * HOUR ? `<g class="bed" transform="translate(${f1(clamp(x(bed) - 6, 0, 294))} 125) scale(.5)">${shape('moon')}</g>` : ''}
+      ${cups.filter((d) => d.t >= begins).map((d) => `<circle cx="${x(d.t)}" cy="131" r="3.4" fill="var(--pick)"/>`).join('')}
+      ${marks}</svg>${MARKER}</div>
+    <div class="line soft"><span aria-live="polite">Slide across to see any time</span><span class="key"><i class="fine"></i>Fine for sleep</span></div>
     ${!bed ? `<p class="soft">Over about ${Math.round(self.limit)} mg at bedtime shortens sleep. After ${FEWEST} nights this also says how much will be left at yours.</p>`
-      : `<div class="line"><span>${bed > now ? `At your usual bedtime, ${about(usual.bed)}` : 'If you go to bed now'}</span><span class="value" style="color: var(--${over ? 'raised' : 'low'})">${Math.round(night.mg)}<small class="soft-ink"> mg</small></span></div>
+      : `<div class="line"><span class="key">${icon('moon')}${bed > now ? `At your usual bedtime, ${about(usual.bed)}` : 'If you go to bed now'}</span><span class="value" style="color: var(--${over ? 'raised' : 'low'})">${Math.round(night.mg)}<small class="soft-ink"> mg</small></span></div>
       <p class="soft">${over ? `Over about ${Math.round(self.limit)} mg shortens sleep. You are under that from ${low > now + 24 * HOUR ? `${date(dayKey(low), { weekday: 'long' })}, ` : ''}${clock(low)}.` : `That is under the ${Math.round(self.limit)} mg that shortens sleep.`}</p>`}`);
 }
+
+/**
+ * The charts with a marker that follows the finger. Only the marker moves, the chart stays as it is.
+ * of: the day it is on. start: the column it is at until it is moved. now: the column that moves with the clock.
+ */
+export const MARKERS = {
+  day(s) {
+    const all = columns(s.results[s.ui.picked]);
+    return { of: s.ui.picked, count: all.length, start: all.reduce((best, w, i) => (w && w.score > (all[best]?.score ?? -1) ? i : best), 0), pin: (i) => pin(s, i) };
+  },
+  caf(s) {
+    const { self, begins, here, at, line } = caffeineDay(s);
+    return {
+      of: begins, count: CAF.columns, start: here, now: here,
+      pin(i) {
+        const [title, text] = [`${Math.round(line[i])} mg`, i === here ? 'Now' : clock(at(i))];
+        return { ...along(((i + 0.5) * 306) / CAF.columns), title, text, readout: line[i] <= self.limit ? 'Low enough for sleep' : 'Too much for sleep', spoken: `${text}: ${title}` };
+      },
+    };
+  },
+};
 
 // MARK: Fitness age
 
@@ -1001,7 +1027,7 @@ const LOGS = { feel: ['Feeling', checkIn], drink: ['Drink', drinkLog], plan: ['B
 const sheet = (s) => `<div class="sheet" role="dialog" aria-label="Log something">${pill('log', 'What to log', Object.entries(LOGS).map(([id, [name]]) => [id, name, s.ui.log === id]))}${LOGS[s.ui.log][1](s)}</div>`;
 
 /** The charts to slide along, each with the card it is on. A finger that slides only draws that card again. */
-export const SLIDES = { day: scoreCard, caf: caffeineCard, pick: dayByDay, debt: debtByDay, bed: bedtimes, cell: hours, week: (s) => ageTrend(s, Number(s.data.age)) };
+export const SLIDES = { day: scoreCard, pick: dayByDay, debt: debtByDay, bed: bedtimes, cell: hours, week: (s) => ageTrend(s, Number(s.data.age)) };
 const SCREENS = { today: todayScreen, trends: trendsScreen, body: bodyScreen, score: scoreScreen };
 
 function dock(s) {

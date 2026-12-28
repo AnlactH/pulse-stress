@@ -16,7 +16,7 @@ globalThis.location = { origin: 'https://example.test', pathname: '/app/', hash:
 const { setSecret } = await import('../../web/health.mjs');
 
 const { demoData } = await import('../../web/demo.mjs');
-const { SLIDES, ageNote, columns, mood, page, pin, welcome } = await import('../../web/screens.mjs');
+const { MARKERS, SLIDES, ageNote, caffeineCard, columns, mood, page, pin, welcome } = await import('../../web/screens.mjs');
 const { caffeineOf } = await import('../../web/habits.mjs');
 const { glow } = await import('../../web/draw.mjs');
 const TODAY = wakingDay(Date.now());
@@ -255,7 +255,10 @@ const css = readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8'
   const onPage = [...pages.matchAll(/data-slide="(\w+)"/g)].map((m) => m[1]);
   const still = (html) => html.replace(/--from:-?\d+/g, ''); // where the last animation of a pill began
   const spotsOf = (name) => (pages.match(new RegExp(`<rect class="(hit|cell)" data-${name}=`, 'g')) ?? []).length;
-  check(Object.keys(SLIDES).sort().join() === [...onPage].sort().join() && onPage.length === 7 && Object.entries(SLIDES).every(([name, card]) => spotsOf(name) > 1 && card(s).split('class="slider"').length === 2 && still(pages).includes(still(card(s)))), 'Every chart with days, nights, hours or weeks can be slid along, and draws only its own card');
+  check(Object.keys(SLIDES).sort().join() === [...onPage].sort().join() && onPage.length === 6 && Object.entries(SLIDES).every(([name, card]) => spotsOf(name) > 1 && card(s).split('class="slider"').length === 2 && still(pages).includes(still(card(s)))), 'Every chart with days, nights, hours or weeks can be slid along, and draws only its own card');
+  // The two charts with a marker have the same one, so they move and vibrate alike.
+  const marked = pages.split('data-marker="').slice(1).map((part) => [part.slice(0, 3), part.slice(0, part.indexOf('</div>')).split('<svg class="pin"').slice(1).join(), part.split('</div>')[1]]);
+  check(marked.map(([name]) => name).sort().join() === Object.keys(MARKERS).sort().join() && marked[0][1].length > 100 && marked[0][1] === marked[1][1] && marked.every(([, , below]) => below.includes('aria-live')), 'Caffeine and the day have the same marker, with its words below');
 }
 const invisible = /className = '(.+?)'/.exec(readFileSync(new URL('../../web/haptic.mjs', import.meta.url), 'utf8'))[1];
 const drawn = readFileSync(new URL('../../web/screens.mjs', import.meta.url), 'utf8');
@@ -333,15 +336,16 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
     return sum + body;
   }, 0);
   /** The card at an hour of the day, with cups as [hour, mg] and a usual bedtime in hours from midnight. */
-  const card = (h, cups, bed, ui = {}) => {
+  const card = (h, cups, bed) => {
     const at = dayStart(DAY) + h * H;
     Date.now = () => at;
     const days = Object.fromEntries(Array.from({ length: 10 }, (_, i) => addDays(DAY, i - 9)).map((k) => [k, { date: k, sleeps: [{ start: dayStart(k) + bed * H, end: dayStart(k) + (bed + 8) * H, asleep: 440, main: true }] }]));
     const drinks = cups.map(([from, amount], id) => ({ id, t: dayStart(DAY) + from * H, what: 'caffeine', amount }));
-    const html = SLIDES.caf({ data: { ...about, days, drinks }, now: at, ui: { ...VIEW, picked: wakingDay(at), ...ui } });
+    const s = { data: { ...about, days, drinks }, now: at, ui: { ...VIEW, picked: wakingDay(at) } };
+    const html = caffeineCard(s);
     const text = plain(html);
     const [, now, peak, by] = text.match(/ (\d+) mg (?:Rising to (\d+) mg by (\d+:\d+))?/) ?? [];
-    return { html, text, now: Number(now), peak: peak && Number(peak), by, bed: Number(text.match(/(?:bedtime, [\d:]+(?: [ap]\.?m\.?)?|to bed now) (\d+) mg/i)?.[1]) };
+    return { html, text, marker: html && MARKERS.caf(s), now: Number(now), peak: peak && Number(peak), by, bed: Number(text.match(/(?:bedtime, [\d:]+(?: [ap]\.?m\.?)?|to bed now) (\d+) mg/i)?.[1]) };
   };
   const cup = [[15, 100]];
   const first = card(15, cup, -1);
@@ -357,8 +361,20 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   check(near(under.bed, level(two, 23), 0.6) && under.bed > limit && low && level(two, low) <= limit + 0.1 && level(two, low - 0.2) > limit, `With a new cup, it says when the level is low enough for sleep, not when the cup was logged (${from?.join(':')})`);
   const upLate = card(27.2, [[27.1, 50]], 2.5);
   check(upLate.text.includes('If you go to bed now') && near(upLate.bed, top / 2, 1) && upLate.text.includes('shortens sleep. You are under'), 'After the usual bedtime, it goes by the cup that is still on its way');
-  const picked = (caf) => card(15.4, cup, -1, { caf }).text;
-  check(near(Number(picked(18).match(/Now: about (\d+) mg/)?.[1]), level(cup, 15.4), 0.6) && near(Number(picked(20).match(/4:00.*?: about (\d+) mg/)?.[1] ?? picked(20).match(/16:00: about (\d+) mg/)?.[1]), level(cup, 16), 0.6), 'The column of this half hour shows the level right now, the others that of their time');
+  // The marker: it starts at the present, says the level of each half hour and whether that is low enough for sleep.
+  const { marker, html } = card(15.4, cup, -1);
+  const pins = Array.from({ length: marker.count }, (_, i) => marker.pin(i));
+  const timeOf = (i) => (i === marker.now ? 15.4 : 6 + i / 2);
+  check(marker.start === 18 && marker.now === 18 && pins[18].text === 'Now' && pins.every((p, i) => near(parseInt(p.title, 10), level(cup, timeOf(i)), 0.6)), 'The marker starts at the present and gives the level of every half hour');
+  check(pins.every((p, i) => p.readout === (level(cup, timeOf(i)) <= limit ? 'Low enough for sleep' : 'Too much for sleep')) && new Set(pins.map((p) => p.readout)).size === 2, 'It says when the level is low enough for sleep');
+  check(pins.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > pins[i - 1].line && p.label >= pins[i - 1].label))), 'It moves evenly and its label stays inside');
+  // Fine for sleep: a green zone whose upper edge is the limit, and the hours still to come that reach it are green as well.
+  const edge = Number(html.match(/<rect x="0" y="([\d.]+)" width="306" height="[\d.]+" fill="var\(--low\)"/)?.[1]);
+  const [ground, tall] = [122.9, 82.9];
+  const most = Math.max(...pins.map((_, i) => level(cup, timeOf(i))));
+  const green = new Set([...(html.match(/<path d="([^"]+)" stroke="var\(--low\)"/)?.[1] ?? '').matchAll(/M([\d.]+) /g)].map((m) => Math.floor(m[1] / (306 / 48))));
+  check(near(ground - edge, (limit / most) * tall, 0.3) && pins.every((_, i) => green.has(i) === (i > 18 && level(cup, timeOf(i)) >= 1 && level(cup, timeOf(i)) <= limit)) && green.size > 3, 'What is fine for sleep is green: the zone up to the limit, and the hours that reach it');
+  check(html.split('stroke-dasharray').length === 2 && html.includes('>Caffeine</h2>'), 'The only dotted line is the marker');
   check(card(15, [], -1).text === '' && card(33, [[15, 100]], -1).now > 0, 'Without caffeine there is no card');
   Date.now = real;
 }

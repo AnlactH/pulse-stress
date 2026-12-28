@@ -38,7 +38,8 @@ const ICONS = {
   phone: 'M6 5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2zM11 4h2M12 17v.01',
   lock: 'M5 13a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM11 16a1 1 0 1 0 2 0a1 1 0 0 0-2 0M8 11V7a4 4 0 1 1 8 0v4',
 };
-export const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
+export const shape = (name) => `<path d="${ICONS[name]}"/>`;
+export const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${shape(name)}</svg>`;
 
 const dot = ([x, y]) => `M${f1(x)} ${f1(y)}h0`;
 /** Round dots at [x, y] points, as one path. */

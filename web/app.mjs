@@ -7,7 +7,7 @@ import { DRINKS, amountFor, asDrink } from './habits.mjs';
 import { glow } from './draw.mjs';
 import { TICK, haptics, tapTicks } from './haptic.mjs';
 import { pack, unpack } from './move.mjs';
-import { SLIDES, ageNote, columns, daysAgo, esc, mood, page, pin, reminder, welcome, whichDay } from './screens.mjs';
+import { MARKERS, SLIDES, ageNote, caffeineCard, daysAgo, esc, mood, page, reminder, welcome, whichDay } from './screens.mjs';
 
 const STORE = 'pulse-stress.data';
 const app = document.getElementById('app');
@@ -22,7 +22,7 @@ const load = () => {
 };
 const freshView = (picked = today()) => ({
   tab: 'today', picked, organ: null, part: null, metric: 'stress', range: 14, pick: null, week: null, cell: null,
-  weight: 'hrv', how: null, study: null, row: null, nights: null, more: null, caf: null, sheet: false, log: 'feel', amounts: {}, saved: null, // saved: time of the check-in just made
+  weight: 'hrv', how: null, study: null, row: null, nights: null, more: null, sheet: false, log: 'feel', amounts: {}, saved: null, // saved: time of the check-in just made
 });
 let data = load();
 let demo = false;
@@ -77,7 +77,7 @@ function render({ keep = false } = {}) {
   app.innerHTML = first ? welcome(s) : page(s);
   for (const [id, value] of typed) { const field = document.getElementById(id); if (field) field.value = value; }
   if (keep && active) document.getElementById(active)?.focus({ preventScroll: true });
-  bindDay();
+  for (const host of app.querySelectorAll('[data-marker]')) bindMarker(host, s);
   for (const host of app.querySelectorAll('[data-slide]')) bindChart(host);
   ticks.cover(app.querySelectorAll(ANY));
 }
@@ -85,40 +85,39 @@ function tell(text) { note = text; render(); scrollTo({ top: 0 }); }
 
 let sliding = false; // a finger is on a chart
 let waiting = false; // an update that came in meanwhile
-let seen = null; // where the marker was left
+const seen = {}; // where the marker of each chart was left
 
-/** The day chart: only its marker moves, so the chart is never drawn again. */
-function bindDay() {
-  const host = document.getElementById('slider');
-  if (!host) return;
-  const chart = document.getElementById('day');
-  const readout = document.getElementById('readout');
+/** A chart with a marker: only that moves, so the chart is never drawn again. */
+function bindMarker(host, s) {
+  const name = host.dataset.marker;
+  const chart = host.querySelector('svg');
+  const readout = host.nextElementSibling.querySelector('[aria-live]');
   const [line, label] = host.querySelectorAll('.pin');
   const [title, text] = label.querySelectorAll('text');
-  const day = ui.picked;
-  const all = columns(results[day]);
+  const { of, count, start, now, pin } = MARKERS[name](s);
+  const left = seen[name]?.of === of ? seen[name] : null;
   const known = [];
   let at = null;
   /** @returns whether the marker moved */
   const show = (column) => {
-    const next = Math.min(Math.max(column, 0), all.length - 1);
+    const next = Math.min(Math.max(column, 0), count - 1);
     if (next === at) return false;
-    const p = known[next] ??= pin(state(), next);
+    const p = known[next] ??= pin(next);
     line.style.transform = `translateX(${p.line}%)`;
     label.style.transform = `translateX(${p.label}%)`;
     title.textContent = p.title;
     text.textContent = p.text;
-    if (at != null || seen?.day === day) {
+    if (at != null || left) {
       if (readout.textContent !== p.readout) readout.textContent = p.readout;
-      seen = { day, column: next };
+      seen[name] = { of, column: next === now ? null : next };
     }
     chart.setAttribute('aria-valuenow', next);
     chart.setAttribute('aria-valuetext', p.spoken);
     at = next;
     return true;
   };
-  show(seen?.day === day ? seen.column : all.reduce((best, w, i) => (w && w.score > (all[best]?.score ?? -1) ? i : best), 0));
-  slide(host, { move: (x) => show(Math.floor(x * all.length)), hover: true });
+  show(left?.column ?? start);
+  slide(host, { move: (x) => show(Math.floor(x * count)), hover: true });
   chart.onkeydown = (event) => {
     const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
     if (by) { event.preventDefault(); show(at + by); }
@@ -392,7 +391,6 @@ const picks = {
   bed(value) { ui.pick = value; }, // or on the bedtimes
   week(value) { ui.week = value; },
   cell(value) { const [day, hour] = value.split(','); ui.cell = [day, Number(hour)]; },
-  caf(value) { ui.caf = Number(value); },
 };
 
 /** What a tap on data-<name> does. */
@@ -526,11 +524,16 @@ function resume(opened) {
 
 /** What is left of the caffeine changes by the minute, so its card is drawn again while it is there. */
 function freshen() {
-  const host = app.querySelector('[data-slide="caf"]');
+  const host = app.querySelector('[data-marker="caf"]');
   if (!host || sliding || document.visibilityState === 'hidden') return;
-  const html = SLIDES.caf(state());
-  if (html) redraw(host, html);
-  else render({ keep: true }); // all gone, or a new day
+  const s = state();
+  const html = caffeineCard(s);
+  if (!html) { render({ keep: true }); return; } // all gone, or a new day
+  const focused = host.contains(document.activeElement);
+  host.closest('section').outerHTML = html;
+  const fresh = app.querySelector('[data-marker="caf"]');
+  bindMarker(fresh, s);
+  if (focused) fresh.querySelector('svg').focus({ preventScroll: true });
 }
 
 /** The note that the numbers are only a guide, over the page until it is closed. What is being typed stays. */
