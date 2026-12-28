@@ -16,7 +16,7 @@ globalThis.location = { origin: 'https://example.test', pathname: '/app/', hash:
 const { setSecret } = await import('../../web/health.mjs');
 
 const { demoData } = await import('../../web/demo.mjs');
-const { ageNote, columns, mood, page, pin, welcome } = await import('../../web/screens.mjs');
+const { SLIDES, ageNote, columns, mood, page, pin, welcome } = await import('../../web/screens.mjs');
 const { glow } = await import('../../web/draw.mjs');
 const TODAY = wakingDay(Date.now());
 const VIEW = { tab: 'today', organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null, weight: 'hrv', how: null, study: null, row: null, more: null, log: 'feel', sheet: false, saved: null };
@@ -111,7 +111,7 @@ check(lists.every(({ rows, total }, i) => rows.length === Math.min(12 + i, 14) &
 check(JSON.stringify(listed({})) === JSON.stringify(lists.at(-1)) && !shows(rested).includes('class="nights"') && !shows(rested, { tab: 'trends' }).includes('class="nights"'), 'The nights open on Today as well, and are closed at first');
 const ageless = { ...rested, age: '' };
 const how = plain(shows(rested, { tab: 'score', how: 'debt' }));
-check(debtCard.includes('At 40, you need 8 h a night') && plain(shows(rested)).includes('At 40, you need 8 h a night') && cards(ageless)['Sleep debt'].includes('Adults need 8 h a night') && cards(ageless)['Sleep debt'].includes('add your birthday') && how.includes('7 to 9 h at 40') && /14 × 8h − \d+h( \d+m)? = \d+h( \d+m)?/.test(how) && cards({ ...rested, age: '70' })['Sleep debt'].includes('At 70, you need 7.5 h'), 'Sleep debt says what is needed at the age entered');
+check(debtCard.includes('At 40, you need 8 h a night') && !plain(shows(rested)).includes('you need 8 h') && cards(ageless)['Sleep debt'].includes('Adults need 8 h a night') && cards(ageless)['Sleep debt'].includes('add your birthday') && how.includes('7 to 9 h at 40') && /14 × 8h − \d+h( \d+m)? = \d+h( \d+m)?/.test(how) && cards({ ...rested, age: '70' })['Sleep debt'].includes('At 70, you need 7.5 h'), 'Sleep debt says what is needed at the age entered');
 const tired = sample();
 for (const d of Object.values(tired.days)) for (const n of d.sleeps) n.asleep = 300;
 const awake = sample();
@@ -139,8 +139,8 @@ const of = (signal) => day.night.components.find((c) => c.signal === signal).sco
 check(['hrv', 'rhr', 'sleep'].every((metric) => felt({ tab: 'trends', metric }) === of(metric)) && ['sleep', 'resp', 'hrv', 'temp'].every((organ) => felt({ organ }) === of(organ))
   && felt({ organ: 'heart' }) === Math.max(of('hrv'), of('rhr')) && felt({ tab: 'trends', metric: 'hrv', pick: addDays(TODAY, -1) }) !== of('hrv') && felt({ tab: 'body' }) < 50 && mood(screen({ ...sample(), days: {} }, { organ: 'hrv' })) == null, 'The background follows the reading that is open');
 const topics = [...ownPage.matchAll(/data-study="(\w+)"/g)].map(([, study]) => shows(sample(), { tab: 'score', study }));
-const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">\p{Lu}[\p{L} ]+ (?:19|20)\d\d, /gu)].map((m) => m[1]));
-check(papers.every((p) => p.length) && papers.length === 16 && new Set(papers.flat()).size === 38 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 38 studies behind the formulas');
+const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">\p{Lu}[\p{L} ]+ (?:19|20)\d\d[ab]?, /gu)].map((m) => m[1]));
+check(papers.every((p) => p.length) && papers.length === 16 && new Set(papers.flat()).size === 40 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 40 studies behind the formulas');
 const origins = [...ownPage.matchAll(/data-how="(\w+)"/g)].map(([, how]) => shows(sample(), { tab: 'score', how }).match(/<p class="soft sources">(.*?)<\/p>/)?.[1] ?? '');
 const cited = origins.map((html) => [...html.matchAll(/nih\.gov\/(\d+)\//g)].map((m) => m[1]));
 check(origins.length === 13 && origins.every((html, i) => (cited[i].length ? html.startsWith('Sources: ') && new Set(cited[i]).size === cited[i].length : html.startsWith('Not from a study'))) && cited.flat().every((number) => papers.flat().includes(number)) && cited.filter((c) => c.length).length === 9, 'Every formula says which studies it rests on, or that there are none');
@@ -228,12 +228,29 @@ check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > 
   const gone = box.style.display === 'none';
   later.splice(0).forEach((run) => run());
   check(gone && box.style.display === '' && box.style.transform === '', 'Scrolling the page over the chart gives none');
+  // A tap: every control gets a label for the one hidden switch, except those that are off.
+  const { TICK, tapTicks } = await import('../../web/haptic.mjs');
+  const made = [];
+  globalThis.document = { createElement: (tag) => (tag === 'input' ? box : { setAttribute() {} }), body: { append: (x) => made.push(x) } };
+  const control = (more) => ({ labels: [], append(x) { this.labels.push(x); }, ...more });
+  const controls = [control(), control({ disabled: true }), control({ htmlFor: TICK }), control({ namespaceURI: 'http://www.w3.org/2000/svg' })];
+  tapTicks().cover(controls);
+  check(made.length === 1 && made[0].id === TICK && controls.map((c) => c.labels.length).join() === '1,0,0,0' && controls[0].labels[0].htmlFor === TICK, 'A tap on each control flips one hidden switch, and controls that are off give no vibration');
   performance.now = realClock;
   globalThis.setTimeout = realTimer;
   delete globalThis.document;
   delete globalThis.HTMLInputElement;
 }
 const css = readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8');
+{
+  // While a finger slides, a chart's card is drawn alone and has to be the one on the page.
+  const s = screen(sample());
+  const pages = ['today', 'trends', 'body'].map((tab) => page({ ...s, ui: { ...s.ui, tab } })).join('');
+  const onPage = [...pages.matchAll(/data-slide="(\w+)"/g)].map((m) => m[1]);
+  const still = (html) => html.replace(/--from:-?\d+/g, ''); // where the last animation of a pill began
+  const spotsOf = (name) => (pages.match(new RegExp(`<rect class="(hit|cell)" data-${name}=`, 'g')) ?? []).length;
+  check(Object.keys(SLIDES).sort().join() === [...onPage].sort().join() && onPage.length === 6 && Object.entries(SLIDES).every(([name, card]) => spotsOf(name) > 1 && card(s).split('class="slider"').length === 2 && still(pages).includes(still(card(s)))), 'Every chart with days, nights, hours or weeks can be slid along, and draws only its own card');
+}
 const invisible = /className = '(.+?)'/.exec(readFileSync(new URL('../../web/haptic.mjs', import.meta.url), 'utf8'))[1];
 const drawn = readFileSync(new URL('../../web/screens.mjs', import.meta.url), 'utf8');
 check(css.includes(`\n.${invisible} { position: absolute;`) && !new RegExp(`class="[^"]*\\b${invisible}\\b`).test(drawn), 'The invisible vibration switch shares its style with nothing on the screens');
@@ -261,8 +278,8 @@ check(![shows({ ...sample(), clientId: tag, age: tag }, { tab: 'score', row: 'go
   const inside = atob(text.split(':')[1]);
   check(!/"(days|refresh|token|hrv|rhr|sleeps)"/.test(inside) && inside.length < 1500, 'The copied text holds no readings and no Google sign-in');
   const odd = (value) => unpack(`stress-data:${btoa(JSON.stringify(value))}`, TODAY);
-  const bad = odd({ clientId: '<img src=x>', secret: 'a b', birthday: '2999-01-01', age: '<b>', sex: 'x', checkIns: [[now, 9, 1], ['x', 1, 1], [now, 3, '<i>'], null, [now, 1, 500]], drinks: [['<i>', now, 'coffee'], [1, now, '<b>'], [1, now, 'constructor'], [2, now, 'alcohol'], 5], plans: [['<i>', 'match'], [TODAY, 'x'], [TODAY, 'exam']] });
-  check(JSON.stringify(bad) === JSON.stringify({ secret: '', about: { clientId: '', birthday: '', age: '', sex: '', adjust: true }, checkIns: [{ t: now, level: 3, score: null }, { t: now, level: 1, score: null }], drinks: [{ id: 2, t: now, what: 'alcohol' }], plans: [{ date: TODAY, kind: 'exam' }] })
+  const bad = odd({ clientId: '<img src=x>', secret: 'a b', birthday: '2999-01-01', age: '<b>', sex: 'x', checkIns: [[now, 9, 1], ['x', 1, 1], [now, 3, '<i>'], null, [now, 1, 500]], drinks: [['<i>', now, 'coffee'], [1, now, '<b>'], [1, now, 'constructor'], [2, now, 'alcohol'], [3, now, 'caffeine', '<b>'], 5], plans: [['<i>', 'match'], [TODAY, 'x'], [TODAY, 'exam']] });
+  check(JSON.stringify(bad) === JSON.stringify({ secret: '', about: { clientId: '', birthday: '', age: '', sex: '', adjust: true }, checkIns: [{ t: now, level: 3, score: null }, { t: now, level: 1, score: null }], drinks: [{ id: 2, t: now, what: 'alcohol', amount: 1 }, { id: 3, t: now, what: 'caffeine', amount: 100 }], plans: [{ date: TODAY, kind: 'exam' }] })
     && ['', 'hello', 'stress-data:%%', 'stress-data:bnVsbA==', btoa('{"checkIns":[]}')].every((x) => unpack(x, TODAY) === null) && odd({}) === null, 'Text from elsewhere cannot bring in anything odd');
   check(shows(sample(), { tab: 'score', row: 'data' }).includes('data-do="copyData"') && !shows({ ...sample(), show: TODAY }, { tab: 'score', row: 'data' }, { demo: true }).includes('copyData'), 'The data can be copied in the settings, but not from the sample');
   check(welcome(screen({ ...sample(), clientId: '' }, {})).includes('id="moved"') && !welcome(screen({ ...sample(), clientId }, {})).includes('id="moved"'), 'A new copy of the app offers to take the data over');
@@ -279,17 +296,19 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   const quiet = plain(shows(s, {}) + shows(s, { tab: 'trends' }));
   check(!/Logged:|Drinks and your nights|The 7 nights/.test(quiet) && quiet.includes('Bedtime'), 'Without logs, nothing is said about drinks or big days');
   const ill = Object.keys(s.days).find((k) => analyze(s.days, s.age)[k].night.sick);
-  const wine = { ...s, drinks: [{ id: 1, t: dayStart(addDays(ill, -1)) + 20 * H, what: 'alcohol' }] };
+  const wine = { ...s, drinks: [{ id: 1, t: dayStart(addDays(ill, -1)) + 20 * H, what: 'alcohol', amount: 2 }] };
   const said = (d) => plain(shows(d, { picked: ill }));
   check(/getting sick/i.test(said(s)) && !/getting sick/i.test(said(wine)) && said(wine).includes('You logged alcohol before it'), 'After logged alcohol, a night like that is not called an illness');
   const party = sample();
   for (const d of party.drinks) if (d.what === 'alcohol' && party.days[addDays(dayKey(d.t), 1)].rhr < 65) party.days[addDays(dayKey(d.t), 1)].rhr += 8;
   const effects = plain(shows(party, { tab: 'trends' }));
-  check(/After alcohol 5 nights, \d+ without .*(ms|bpm)/.test(effects) && effects.includes('Needs 5 nights after it and 10 without.'), 'Drinks show an effect only once there are enough nights');
+  check(/After 2 drinks on average 5 nights, \d+ without .*(ms|bpm)/.test(effects) && effects.includes('Needs 5 nights after it and 10 without.'), 'Drinks show an effect only once there are enough nights');
   const soon = (kind, ago) => plain(shows({ ...s, plans: [{ date: addDays(TODAY, ago), kind }] }, {}));
   check(soon('match', 3).includes('Match in 3 days') && soon('match', 3).includes('/9 h') && soon('interview', 1).includes('Interview tomorrow') && soon('interview', 1).includes('/8 h') && soon('other', 0).includes('Big day today') && !soon('exam', 8).includes('Exam') && !soon('exam', -1).includes('Exam'), 'A big day shows from a week before, with the goal for its kind, and is gone after it');
-  const logged = shows({ ...s, drinks: [{ id: 7, t: now - 60_000, what: 'coffee' }, { id: 8, t: now - 3 * 86_400_000, what: 'alcohol' }] }, { sheet: true, log: 'drink' });
-  check(logged.includes('id="drink-7"') && !logged.includes('id="drink-8"') && /last coffee by \d/.test(plain(logged)), 'The log shows the drinks of the last day, each with its time, and when caffeine is late');
+  const logged = shows({ ...s, drinks: [{ id: 7, t: now - 60_000, what: 'caffeine', amount: 150 }, { id: 8, t: now - 3 * 86_400_000, what: 'alcohol', amount: 20 }] }, { sheet: true, log: 'drink' });
+  check(logged.includes('id="drink-7"') && !logged.includes('id="drink-8"') && plain(logged).includes('Coffee / tea, 150 mg') && /another 150 mg by \d|can still shorten/.test(plain(logged)), 'The log shows the drinks of the last day, each with its amount and time, and when caffeine is late');
+  check((logged.match(/data-drink=/g) ?? []).length === 2 && logged.includes('aria-label="Add 150 mg, Coffee / tea"') && /data-amount="alcohol,1"[^>]*disabled/.test(logged) && !/data-amount="alcohol,-1"[^>]*disabled/.test(logged), 'Two drinks are offered with the amount of the last time, and it stays within limits');
+  check(!/you need/i.test(plain(shows(s))) && shows(s).includes('data-nights="on"'), 'The sleep debt on the home page comes without the hours needed');
   const open = plain(shows(s, { more: 'sitting', picked: addDays(TODAY, -1) }));
   const notes = plain(shows(s, { tab: 'score', study: 'sitting' }));
   check(/Steps [\d,–]+ [\d,–]+ 7,416/.test(open) && !open.includes('1,700') && notes.includes('1,700 to 5,500 more steps') && notes.includes('no number did'), 'Sitting opens to a comparison only, and what the study found is in the research notes');

@@ -1,6 +1,7 @@
 // Small drawing helpers for the screens. They only return SVG text.
 import { levelOf } from './engine.mjs';
 import { PITCH, figureDots } from './figure.mjs';
+import { TICK } from './haptic.mjs';
 
 export const f1 = (x) => +x.toFixed(1);
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -11,6 +12,7 @@ const ICONS = {
   home: 'M5 12H3l9-9 9 9h-2M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7M9 21v-6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v6',
   bars: 'M3 13a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM15 9a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1zM9 5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1z',
   plus: 'M12 5v14M5 12h14',
+  minus: 'M5 12h14',
   body: 'M11 8a1 1 0 1 0 2 0a1 1 0 0 0-2 0M10 17v-1a2 2 0 1 1 4 0v1M8 10q1 1 2 1h4q1 0 2-1M12 11v3M3 7V5a2 2 0 0 1 2-2h2M3 17v2a2 2 0 0 0 2 2h2M17 3h2a2 2 0 0 1 2 2v2M17 21h2a2 2 0 0 0 2-2v-2',
   sliders: 'M4 10a2 2 0 1 0 4 0a2 2 0 0 0-4 0M6 4v4M6 12v8M10 16a2 2 0 1 0 4 0a2 2 0 0 0-4 0M12 4v10M12 18v2M16 7a2 2 0 1 0 4 0a2 2 0 0 0-4 0M18 4v1M18 9v11',
   close: 'M18 6L6 18M6 6l12 12',
@@ -114,8 +116,9 @@ export function person({ height, scale, colors, lit, pointAt, name, hits = [], r
   const point = (n) => f1(n / scale);
   const line = lit && pointAt
     ? `<path d="M${ANCHOR[lit]}L31 ${point(pointAt[0])}H${f1(34 + pointAt[1] / scale)}" fill="none" stroke="#fff" stroke-width="${(1.2 / scale).toFixed(2)}" stroke-dasharray="${point(3)}"/><circle cx="${ANCHOR[lit][0]}" cy="${ANCHOR[lit][1]}" r="${point(3)}" fill="#fff"/>` : '';
-  return `<svg class="person" width="${Math.round(68 * scale)}" height="${Math.round(height * scale)}" viewBox="-34 0 68 ${height}" aria-hidden="true">
+  const share = (n, of) => `${((n / of) * 100).toFixed(1)}%`;
+  return `<div class="figure" aria-hidden="true"><svg class="person" width="${Math.round(68 * scale)}" height="${Math.round(height * scale)}" viewBox="-34 0 68 ${height}">
     ${cropped ? `<defs><linearGradient id="fade-out" x2="0" y2="1"><stop offset=".72" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient><mask id="fade" maskUnits="userSpaceOnUse" x="-34" y="0" width="68" height="${height}"><rect x="-34" width="68" height="${height}" fill="url(#fade-out)"/></mask></defs>` : ''}
-    <g${cropped ? ' mask="url(#fade)"' : ''}>${['body', 'legs', 'skin'].map(group).join('')}</g>${['brain', 'lungs', 'heart'].map(group).join('')}${line}
-    ${hits.map(([value, x, y, rx, ry]) => `<ellipse class="hit" data-${name}="${value}" cx="${x}" cy="${y}" rx="${rx}" ry="${ry}"/>`).join('')}</svg>`;
+    <g${cropped ? ' mask="url(#fade)"' : ''}>${['body', 'legs', 'skin'].map(group).join('')}</g>${['brain', 'lungs', 'heart'].map(group).join('')}${line}</svg>
+    ${hits.map(([value, x, y, rx, ry]) => `<label class="touch oval" for="${TICK}" data-${name}="${value}" style="left:${share(x - rx + 34, 68)};top:${share(y - ry, height)};width:${share(2 * rx, 68)};height:${share(2 * ry, height)}"></label>`).join('')}</div>`;
 }

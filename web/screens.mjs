@@ -3,7 +3,7 @@
 import { FULL_DAY, HOUR, SIGNALS, addDays, agreement, dayKey, dayOf, dayStart, debtNights, debtOf, levelOf, mainSleep, mean, measuredAt, nightReading, nightValue, OWN, ownShare, sd, sleepDebts, sleepNeed, sleepRange, swingOfSum, wakingDay } from './engine.mjs';
 import { awaitingCode, redirectURI, secret, staysSignedIn } from './health.mjs';
 import { AGE_DAYS, AGE_SETTLED, AGE_WEEKS, NEED, YOUNGEST, ageOn, enoughSteps, fitnessAge, fitnessTrend } from './personal.mjs';
-import { DRINKS, FEWEST, ON_TIME, PLANS, WEEK, WITH, WITHOUT, drankBefore, effectOf, nextPlan, rhythm, weekBefore } from './habits.mjs';
+import { DRINKS, FEWEST, LEFT, ON_TIME, PLANS, WEEK, WITH, WITHOUT, amountFor, amountOf, drankBefore, effectOf, hoursBefore, leftAt, nextPlan, rhythm, weekBefore } from './habits.mjs';
 import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, tip, tipWidth } from './draw.mjs';
 
 export const FIRST = 6; // the day is shown from this hour to midnight, or later on a late night
@@ -151,7 +151,7 @@ function week(s) {
       <text class="${on ? 'on' : ''}" x="${x}" y="101" text-anchor="middle">${dayName(key, { weekday: 'short' })}</text><text class="${on ? 'on' : ''}" x="${x}" y="117" text-anchor="middle">${date(key, { day: 'numeric' })}</text>
       <rect class="hit" data-day="${key}" tabindex="0" role="button" aria-label="${dayName(key)}: ${score == null ? 'no score' : Math.round(score)}" x="${f1(i * width)}" y="0" width="${f1(width)}" height="126" rx="16"/>`;
   }).join('');
-  return `<svg viewBox="0 0 306 126" role="group" aria-label="Score by day"><line x1="0" x2="306" y1="${y(50)}" y2="${y(50)}" stroke="#fff" stroke-opacity=".4" stroke-dasharray="2 4"/>${cells}</svg>`;
+  return `<div class="slider" data-slide="day"><svg viewBox="0 0 306 126" role="group" aria-label="Score by day"><line x1="0" x2="306" y1="${y(50)}" y2="${y(50)}" stroke="#fff" stroke-opacity=".4" stroke-dasharray="2 4"/>${cells}</svg></div>`;
 }
 
 function scoreCard(s) {
@@ -181,7 +181,7 @@ const dayChart = (s) => {
   const sport = day.sport.filter((e) => spot(e.end) > 0);
   const bands = sport.map((e) => `<rect x="${f1(spot(e.start))}" y="38" width="${f1(Math.max(spot(e.end) - spot(e.start), 2))}" height="87" rx="4" fill="#fff" fill-opacity=".1"/>`).join('');
   const done = sport.map((e) => `${esc(e.name ?? 'Exercise')} ${clock(e.start)} to ${clock(e.end)}`);
-  const drank = s.data.drinks.filter((d) => dayOf(d.t, s.data.days) === key).sort((a, b) => a.t - b.t).map((d) => `${DRINKS[d.what].name.toLowerCase()} ${clock(d.t)}`);
+  const drank = s.data.drinks.filter((d) => dayOf(d.t, s.data.days) === key).sort((a, b) => a.t - b.t).map((d) => `${amountOf(d.what, d.amount)}${d.what === 'caffeine' ? ' caffeine' : ''} at ${clock(d.t)}`);
   const long = day.daytime.episodes.map((e) => `${clock(e.start)} to ${clock(e.end)}`);
   return card('clock', 'Through the day', `<span class="key"><svg width="18" height="2" viewBox="0 0 18 2" aria-hidden="true"><line x2="18" y1="1" y2="1" stroke="#fff" stroke-opacity=".7" stroke-dasharray="2 4"/></svg>Your normal</span>`,
     `<div class="slider" id="slider"><svg id="day" viewBox="0 0 306 148" tabindex="0" role="slider" aria-label="Time of day" aria-valuemin="0" aria-valuemax="${all.length - 1}" aria-valuenow="0">
@@ -259,7 +259,7 @@ function sleepDebt(s) {
   const debt = sleepDebts(s.data.days, s.data.age)[s.ui.picked];
   if (debt == null) return '';
   const open = s.ui.nights === 'on';
-  return `<section class="debt"><button data-nights="on" aria-expanded="${open}"><h2><span class="badge">${icon('bed')}</span><span>Sleep debt<br><small class="soft">${needs(s)}</small></span></h2><span class="mid">${debt < 3 ? 'None' : `${(debt / 60).toFixed(1)}<small class="soft"> h</small>`}</span>${icon('down')}</button>${open ? nightByNight(s, s.ui.picked) : ''}</section>`;
+  return `<section class="debt"><button data-nights="on" aria-expanded="${open}"><h2><span class="badge">${icon('bed')}</span><span>Sleep debt</span></h2><span class="mid">${debt < 3 ? 'None' : `${(debt / 60).toFixed(1)}<small class="soft"> h</small>`}</span>${icon('down')}</button>${open ? nightByNight(s, s.ui.picked) : ''}</section>`;
 }
 
 /** When the night began, next to the usual time. */
@@ -414,9 +414,9 @@ function dayByDay(s) {
   const when = dayName(at, { weekday: 'short', month: 'short', day: 'numeric' });
   const average = known.length ? `Average ${name === 'HRV' ? name : name.toLowerCase()} ${usual.toFixed(signal?.digits ?? 0)}${signal?.unit ?? ''}` : 'No readings yet';
   return card('dots', 'Day by day', '', `${pill('metric', 'What to show', METRICS.map(([k, label]) => [k, label, s.ui.metric === k]))}
-    <svg viewBox="0 0 306 154" role="group" aria-label="${name} by day">${highlight(40, 114)}${signal
+    <div class="slider" data-slide="pick"><svg viewBox="0 0 306 154" role="group" aria-label="${name} by day">${highlight(40, 114)}${signal
     ? band ? `<rect x="0" y="${y(usual + 0.56 * swing)}" width="306" height="${f1((1.12 * swing * 40) / reach)}" rx="6" fill="#fff" fill-opacity=".1"/>` : ''
-    : `<line x1="0" x2="306" y1="${y(50)}" y2="${y(50)}" stroke="var(--soft)"/>`}${marks}${tip(middle, tipWidth(title, when), 306, title, when)}</svg>
+    : `<line x1="0" x2="306" y1="${y(50)}" y2="${y(50)}" stroke="var(--soft)"/>`}${marks}${tip(middle, tipWidth(title, when), 306, title, when)}</svg></div>
     <div class="line"><span class="soft">${signal ? average : 'The line is your normal, 50'}</span><button class="small" data-do="openDay">Open day ${icon('right')}</button></div>`);
 }
 
@@ -440,7 +440,7 @@ function debtByDay(s) {
   const hit = (k, i) => `<rect class="hit" data-debt="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${debts[k] == null ? 'no reading' : `sleep debt ${inHours(debts[k])}`}" x="${f1(i * width)}" y="0" width="${f1(width)}" height="95"/>`;
   return card('bed', 'Sleep debt', `<span class="when">${dayName(at, { weekday: 'short', month: 'short', day: 'numeric' })}</span>`, `
     <div class="amount"><span><span class="big">${known ? (debt / 60).toFixed(1) : '–'}</span><span class="of"> h</span></span><p class="soft">${known ? `Slept ${nightValue(s.data.days[at], 'sleep').toFixed(1)} h • Needed ${inHours(sleepNeed(s.data.age))}` : 'No sleep reading'}</p></div>
-    <svg viewBox="0 0 306 95" role="group" aria-label="Sleep debt by day">${highlight(0, 95)}${dots(ground, 'var(--dim)', 1.7, 0.7)}${dots(left, 'var(--raised)', 3)}${dots(chosen, 'var(--pick)', 3)}${keys.map((k, i) => label(k, 89) + hit(k, i)).join('')}</svg>
+    <div class="slider" data-slide="debt"><svg viewBox="0 0 306 95" role="group" aria-label="Sleep debt by day">${highlight(0, 95)}${dots(ground, 'var(--dim)', 1.7, 0.7)}${dots(left, 'var(--raised)', 3)}${dots(chosen, 'var(--pick)', 3)}${keys.map((k, i) => label(k, 89) + hit(k, i)).join('')}</svg></div>
     <div class="line"><span class="soft">${needs(s)}.${hasAge(s) ? '' : ' To fit it to you, add your birthday in Settings.'}</span>${known ? `<button class="small" data-nights="on" aria-expanded="${s.ui.nights === 'on'}">Each night ${icon('down')}</button>` : ''}</div>${known && s.ui.nights === 'on' ? nightByNight(s, at) : ''}`);
 }
 
@@ -461,14 +461,15 @@ function bedtimes(s) {
   const night = of.get(at);
   return card('clock', 'Bedtime', `<span class="when">${dayName(at, { weekday: 'short', month: 'short', day: 'numeric' })}</span>`, `
     <div class="amount"><span><span class="big">${usual.onTime}</span><span class="of"> /${usual.nights.length}</span></span><p class="soft">Nights within ${ON_TIME} min of your usual bedtime, ${onClock(usual.bed)}</p></div>
-    <svg viewBox="0 0 306 130" role="group" aria-label="Bedtime and getting up by day">${highlight(0, 130)}<rect x="0" y="${y(usual.bed - ON_TIME / 60)}" width="306" height="${f1(y(usual.bed + ON_TIME / 60) - y(usual.bed - ON_TIME / 60))}" rx="6" fill="#fff" fill-opacity=".14"/>${bars}</svg>
+    <div class="slider" data-slide="bed"><svg viewBox="0 0 306 130" role="group" aria-label="Bedtime and getting up by day">${highlight(0, 130)}<rect x="0" y="${y(usual.bed - ON_TIME / 60)}" width="306" height="${f1(y(usual.bed + ON_TIME / 60) - y(usual.bed - ON_TIME / 60))}" rx="6" fill="#fff" fill-opacity=".14"/>${bars}</svg></div>
     <p class="soft">${night ? `${onClock(night.bed)} to ${onClock(night.rise)}. ${late(night.off)} your usual.` : 'No reading for this night.'}</p>`);
 }
 
 const EFFECTS = { hrv: ['HRV', 0, ' ms', -1], rhr: ['Resting pulse', 0, ' bpm', 1], sleep: ['Sleep', 1, ' h', -1] };
 /** What alcohol and late caffeine do to the user's own nights. */
 function drinks(s) {
-  const found = [['alcohol', 'After alcohol'], ['caffeine', 'After late caffeine']].map(([kind, name]) => [name, effectOf(kind, s.data.days, s.results, s.data.drinks)]).filter(([, e]) => e);
+  const found = ['alcohol', 'caffeine'].map((kind) => effectOf(kind, s.data.days, s.results, s.data.drinks)).filter(Boolean)
+    .map((e) => [e.kind === 'caffeine' ? 'After late caffeine' : e.after ? `After ${amountOf('alcohol', Math.max(Math.round(e.amount), 1))}${e.after > 1 ? ' on average' : ''}` : 'After alcohol', e]);
   if (!found.length) return '';
   const rows = found.map(([name, { after, other, parts }]) => `<div class="effect"><div class="line"><span>${name}</span><span class="soft">${plural(after, 'night')}, ${other} without</span></div>${parts.length ? `<div class="effects">${parts.map(({ signal, by, clear }) => {
     const [label, digits, unit, bad] = EFFECTS[signal];
@@ -511,7 +512,7 @@ function hours(s) {
   const said = clear && [clear.high != null && `highest near ${hour(clear.high + FIRST)}`, clear.low != null && `calmest near ${hour(clear.low + FIRST)}`].filter(Boolean).join(', ');
   const value = pickedDay && keys.includes(pickedDay) ? grid[keys.indexOf(pickedDay)][pickedHour] : undefined;
   const right = value === undefined ? 'Last 7 days' : `${dayName(pickedDay, { weekday: 'short' })} ${hour(pickedHour + FIRST)}: ${value == null ? 'no reading' : Math.round(value)}`;
-  return card('calendar', 'When it rises', `<span aria-live="polite">${right}</span>`, `<svg viewBox="0 0 306 124" role="img" aria-label="Stress by hour for the last seven days">${cells}${[0, 6, 12].map((h) => `<text x="${f1(36 + h * size)}" y="122">${hour(h + FIRST)}</text>`).join('')}</svg>
+  return card('calendar', 'When it rises', `<span aria-live="polite">${right}</span>`, `<div class="slider" data-slide="cell"><svg viewBox="0 0 306 124" role="img" aria-label="Stress by hour for the last seven days">${cells}${[0, 6, 12].map((h) => `<text x="${f1(36 + h * size)}" y="122">${hour(h + FIRST)}</text>`).join('')}</svg></div>
     <p>${!clear ? soft('After four days with readings, this shows which hours stand out.') : said ? `${said[0].toUpperCase()}${said.slice(1)}, compared with your usual at that time.` : 'No hour stands out this week.'}</p>`);
 }
 
@@ -584,8 +585,8 @@ function ageTrend(s, real) {
   const text = !gap ? 'From next week on, this shows how it changes.' : `${Math.abs(change) < REAL_CHANGE ? 'About the same as' : `${yearsText(change)} than`} ${plural(gap, 'week')} ago.`;
   const [title, days] = [`${(real + shown.delta).toFixed(1)} years`, `30 days to ${date(shown.date, { month: 'short', day: 'numeric' })}`];
   return card('trend', 'Trend', `<span class="key"><svg width="18" height="2" viewBox="0 0 18 2" aria-hidden="true"><line x2="18" y1="1" y2="1" stroke="#fff" stroke-opacity=".7" stroke-dasharray="2 4"/></svg>Your age</span>`,
-    `<svg viewBox="0 0 306 154" role="group" aria-label="Fitness age by week"><rect x="${f1(at * width)}" y="40" width="${f1(width)}" height="114" rx="8" fill="#fff" fill-opacity=".12"/>
-      <line x1="0" x2="306" y1="${y(0)}" y2="${y(0)}" stroke="#fff" stroke-opacity=".5" stroke-dasharray="2 4"/>${cells}${tip((at + 0.5) * width, tipWidth(title, days), 306, title, days)}</svg>
+    `<div class="slider" data-slide="week"><svg viewBox="0 0 306 154" role="group" aria-label="Fitness age by week"><rect x="${f1(at * width)}" y="40" width="${f1(width)}" height="114" rx="8" fill="#fff" fill-opacity=".12"/>
+      <line x1="0" x2="306" y1="${y(0)}" y2="${y(0)}" stroke="#fff" stroke-opacity=".5" stroke-dasharray="2 4"/>${cells}${tip((at + 0.5) * width, tipWidth(title, days), 306, title, days)}</svg></div>
     <p>${text}</p>`);
 }
 
@@ -743,7 +744,7 @@ function how(s) {
     ['sick', 'Illness sign', key && day.night.sick ? 'Yes' : 'None', 'skin, breathing and resting pulse:<br>each at least 1 usual swing up', 'Illness tends to raise all three, stress mostly the pulse. On ordinary nights this happens once in 60 at most. Alcohol or a hot room can do it too, and a mild cold may not show. It is no diagnosis.'],
     ['debt', 'Sleep debt', debt == null ? '–' : inHours(debt), `debt = nights × ${neat(sleepNeed(s.data.age))} − sleep${debt > 0 ? `<br>${counted.length} × ${exact(sleepNeed(s.data.age))} − ${exact(counted.reduce((a, n) => a + n.slept, 0))} = ${exact(debt)}` : ''}`, `Experts recommend ${low} to ${high} h ${hasAge(s) ? `at ${esc(s.data.age)}` : 'for adults'}. The middle counts as what you need. Your last 14 nights count, and the debt never goes below 0. It does not change your stress score. Your band counts only the time asleep, which people overestimate by about 0.8 h, so a few hours of debt are common. The band’s own errors can move it by about 3 h.`],
     ['bedtime', 'Bedtime', beds ? `${beds.onTime} of ${beds.nights.length}` : '–', `usual = middle of your last 30 bedtimes<br>on time = within ${ON_TIME} min of it`, `It needs ${FEWEST} nights. In students with a Fitbit, the pulse was slightly higher in nights that began at least half an hour late, and into the next day. It does not change your stress score.`],
-    ['drinks', 'Drinks', plural(s.data.drinks.length, 'log'), 'effect = nights after it − your other nights', `Nights are compared within the same week, with weekday, bedtime and exercise held the same. For sleep, going to bed later counts as part of the effect. Late caffeine is a coffee less than ${DRINKS.coffee.clear} h before bed or a pre-workout less than ${DRINKS.strong.clear} h. A number needs ${WITH} nights after a drink, ${WITHOUT} without, and a difference that chance alone rarely makes. Of invented people whose drinks did nothing, about 1 in 25 saw one at some point in 11 weeks. It counts from your first log, so a drink you don’t log makes the effect look smaller. It does not change your stress score. After logged alcohol, there is no illness sign.`],
+    ['drinks', 'Drinks', plural(s.data.drinks.length, 'log'), 'effect = nights after it − your other nights', `Nights are compared within the same week, with weekday, bedtime and exercise held the same. For sleep, going to bed later counts as part of the effect. Caffeine counts as late if more than ${Math.round(LEFT)} mg of it is left at bedtime, with half gone every 4.3 h. That fits both limits from a review of 24 studies, 8.8 h for a coffee and 13.2 h for a pre-workout. The rule for other amounts is worked out from these two. A number needs ${WITH} nights after a drink, ${WITHOUT} without, and a difference that chance alone rarely makes. Of invented people whose drinks did nothing, about 1 in 25 saw one at some point in 11 weeks. It counts from your first log, so a drink you don’t log makes the effect look smaller. It does not change your stress score. After logged alcohol, there is no illness sign.`],
     ['plan', 'Big day', next ? PLANS[next.kind] : 'None', 'bedtime = getting up − goal ÷ share of the time in bed asleep', `The goal is ${neat(sleepNeed(s.data.age))} a night, and for a match ${high} h, the most that is recommended ${hasAge(s) ? 'at your age' : 'for adults'}. The ${WEEK} nights before count, naps included. How much this helps is uncertain: the tennis study had 12 players and no comparison group, and there is none on interviews.`],
     ['tuning', 'Tuning', status === 'learning' ? `${have.checkIns} of ${NEED.checkIns}` : tuned ? 'On' : 'Off', 'new weight = standard + what check-ins show',
       `Readings that follow how you feel count more (Bayesian ridge regression). It needs ${NEED.checkIns} check-ins over ${NEED.days} days, and is only used if it beats the standard on days it has not seen.${status === 'personal' ? ` Of two moments, it picked the more stressful one ${percent(after)} of the time, the standard ${percent(was)}.` : ''}`],
@@ -791,7 +792,9 @@ const RESEARCH = [
     ['Windred 2024, Sleep', 37738616, '60,977 adults with a wrist tracker. Those with more regular sleep had a 20 to 48% lower risk of dying than the least regular fifth. Regularity said more than length. It does not prove a cause.', 'two authors run a company for circadian health']]],
   ['drinks', 'Caffeine and alcohol', [
     ['Gardiner 2023, Sleep Medicine Reviews', 36870101, '24 studies. Caffeine shortened sleep by 45 minutes on average. To avoid that, a coffee (107 mg) should be at least 8.8 hours before bed and a pre-workout (217.5 mg) at least 13.2.'],
+    ['Gardiner 2025a, Sleep', 39377163, '23 young men in a trial. 400 mg of caffeine disturbed sleep even 12 hours before bed. 100 mg did not, not even 4 hours before. So for a single coffee, the limit in this app is on the careful side.'],
     ['Drake 2013, Journal of Clinical Sleep Medicine', 24235903, '400 mg of caffeine, about four coffees, still disturbed sleep when taken 6 hours before bed.', 'paid for by Zeo, which made a sleep tracker'],
+    ['Gardiner 2025b, Sleep Medicine Reviews', 39631226, '27 studies. About two drinks already disturbed dream sleep, and more did so more. What alcohol does to the hours of sleep stayed unclear.'],
     ['Pietilä 2018, JMIR Mental Health', 29549064, '4,098 employees. Recovery in the first 3 hours of sleep, worked out from HRV, was 9 points lower after a little alcohol, 24 after a moderate amount and 39 after a lot. It was stronger in young people.', 'authors work for Firstbeat and Nokia'],
     ['Altini 2021, Sensors', 34883936, 'A lot of alcohol raised the resting pulse and lowered HRV about as much as being sick.', 'the author makes an HRV app']]],
   ['plan', 'Sleep before a big day', [
@@ -879,11 +882,20 @@ const remove = (name, value, what) => `<button class="round quiet" data-${name}=
 function drinkLog(s) {
   const recent = s.data.drinks.filter((d) => d.t > Date.now() - 24 * HOUR).sort((a, b) => b.t - a.t);
   const usual = rhythm(s.data.days, today());
-  const until = (what) => about(usual.bed - DRINKS[what].clear);
+  const cards = Object.entries(DRINKS).map(([what, d]) => {
+    const amount = amountFor(what, s.data.drinks, s.ui.amounts);
+    const turn = (way, sign, word, off) => `<button class="round" data-amount="${what},${way}" aria-label="${word}, ${d.name}"${off ? ' disabled' : ''}>${icon(sign)}</button>`;
+    return `<div class="pour"><span>${d.name}</span><div class="line">${turn(-1, 'minus', 'Less', amount <= d.least)}<span class="much" aria-live="polite">${amountOf(what, amount)}</span>${turn(1, 'plus', 'More', amount >= d.most)}</div><button data-drink="${what}" aria-label="Add ${amountOf(what, amount)}, ${d.name}">Add</button></div>`;
+  });
+  const cup = amountFor('caffeine', s.data.drinks, s.ui.amounts);
+  const bed = usual && dayStart(addDays(today(), 1)) + usual.bed * HOUR;
+  const before = usual && hoursBefore(cup, leftAt(recent, bed));
+  const advice = !usual ? 'Tea has about 50 mg, a coffee 100 and a pre‑workout 200.'
+    : `Tea has about 50 mg, a coffee 100 and a pre‑workout 200. ${before === Infinity ? `What you logged can still shorten your sleep at your usual bedtime, ${about(usual.bed)}.` : `For your usual bedtime, ${about(usual.bed)}, studies suggest ${recent.some((d) => d.what === 'caffeine') ? 'another ' : ''}${cup} mg by ${about(usual.bed - before)}.`}`;
   return `<div class="line"><h2>What did you drink?</h2></div>
-    <div class="picks">${Object.entries(DRINKS).map(([what, d]) => `<button data-drink="${what}"><span>${d.name}</span><small class="soft">${d.size}</small></button>`).join('')}</div>
-    ${recent.length ? `<div class="logged">${recent.map((d) => `<div class="line"><label for="drink-${d.id}">${DRINKS[d.what].name}<br><small class="soft" id="on-${d.id}">${whichDay(d.t)}</small></label><input type="time" id="drink-${d.id}" value="${format24(d.t)}">${remove('undrink', d.id, DRINKS[d.what].name.toLowerCase())}</div>`).join('')}</div>` : ''}
-    <p class="soft">${usual ? `For your usual bedtime, ${about(usual.bed)}, studies suggest the last coffee by ${until('coffee')} and pre-workout by ${until('strong')}.` : 'In studies, a coffee less than 9 h before bed still shortened sleep, and a pre-workout less than 13 h.'}</p>`;
+    <div class="picks two">${cards.join('')}</div>
+    ${recent.length ? `<div class="logged">${recent.map((d) => `<div class="line"><label for="drink-${d.id}">${DRINKS[d.what].name}, ${amountOf(d.what, d.amount)}<br><small class="soft" id="on-${d.id}">${whichDay(d.t)}</small></label><input type="time" id="drink-${d.id}" value="${format24(d.t)}">${remove('undrink', d.id, DRINKS[d.what].name.toLowerCase())}</div>`).join('')}</div>` : ''}
+    <p class="soft">${advice}</p>`;
 }
 export const whichDay = (t) => (dayKey(t) === dayKey(Date.now()) ? 'Today' : 'Yesterday');
 const format24 = (t) => { const d = new Date(t); return [d.getHours(), d.getMinutes()].map((n) => String(n).padStart(2, '0')).join(':'); };
@@ -900,6 +912,8 @@ function planLog(s) {
 const LOGS = { feel: ['Feeling', checkIn], drink: ['Drink', drinkLog], plan: ['Big day', planLog] };
 const sheet = (s) => `<div class="sheet" role="dialog" aria-label="Log something">${pill('log', 'What to log', Object.entries(LOGS).map(([id, [name]]) => [id, name, s.ui.log === id]))}${LOGS[s.ui.log][1](s)}</div>`;
 
+/** The charts to slide along, each with the card it is on. A finger that slides only draws that card again. */
+export const SLIDES = { day: scoreCard, pick: dayByDay, debt: debtByDay, bed: bedtimes, cell: hours, week: (s) => ageTrend(s, Number(s.data.age)) };
 const SCREENS = { today: todayScreen, trends: trendsScreen, body: bodyScreen, score: scoreScreen };
 
 function dock(s) {

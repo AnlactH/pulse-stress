@@ -3,7 +3,7 @@
 import { SIGNALS, addDays, agreement, analyze, combine, dayKey, dayOf, dayStart, heartMinutes, levelOf, mean, measuredAt, momentAt, normal, readDay, scoreOf, sitting, strainOf, swing, wakingDay } from '../../web/engine.mjs';
 import { AGE_DAYS, AGE_WEEKS, NEED, fitnessAge, fitnessTrend, learnMix, typicalFitness } from '../../web/personal.mjs';
 import { fake, fakeHealth } from './fake-health.mjs';
-import { bedAndRise, drankBefore, effectOf, nextPlan, rhythm as bedtimes, weekBefore } from '../../web/habits.mjs';
+import { LEFT, asDrink, hoursBefore, bedAndRise, drankBefore, effectOf, nextPlan, rhythm as bedtimes, weekBefore } from '../../web/habits.mjs';
 
 let failures = 0;
 const check = (ok, name) => { console.log(`${ok ? '✓' : '✗'} ${name}`); if (!ok) failures++; };
@@ -581,9 +581,13 @@ check(![...saved.values()].join().match(/hush|R1|A1/), 'Deleting everything remo
   const both = [whole, split].map((next) => JSON.stringify([readDay(before, next, pulse, [[dayStart(day(0)) + 9 * H, 50]], 190, sat), sitting(before, next, sat, [])]));
   check(both[0] === both[1], 'No part of a split night counts as sitting still in the evening');
   const days = made([-1, -1, -1]);
-  const drink = (n, h, what) => ({ id: n * 100 + h, t: dayStart(day(n)) + h * H, what });
-  const found = drankBefore(days, [drink(0, 12, 'coffee'), drink(0, 15, 'coffee'), drink(0, 9.5, 'strong'), drink(0, 10.5, 'strong'), drink(0, 21, 'alcohol'), drink(1, 21, 'alcohol')], day(1));
-  check(found.caffeine.length === 2 && found.alcohol.length === 1, 'A coffee counts as late from 8.8 hours before bed, a pre-workout from 13.2');
+  const drink = (n, h, what, amount = 1) => ({ id: n * 100 + h, t: dayStart(day(n)) + h * H, what, amount });
+  const bedAt = 24 + bedAndRise(days[day(1)]).bed;
+  const isLate = (...cups) => drankBefore(days, cups.map(([before, mg]) => drink(0, bedAt - before, 'caffeine', mg)), day(1)).caffeine.length > 0;
+  check(!isLate([8.9, 107]) && isLate([8.7, 107]) && !isLate([13.3, 217.5]) && isLate([13.1, 217.5]), 'Caffeine counts as late from 8.8 hours before bed for 107 mg and from 13.2 for 217.5 mg, as studied');
+  check(!isLate([10, 100]) && isLate([10, 100], [10.5, 100]) && Math.abs(hoursBefore(107) - 8.8) < 0.01 && hoursBefore(25) === 0 && hoursBefore(50, LEFT) === Infinity && hoursBefore(100, 10) > hoursBefore(100), 'Several cups add up');
+  check(drankBefore(days, [drink(0, 21, 'alcohol', 2), drink(1, 21, 'alcohol')], day(1)).alcohol.length === 1, 'Alcohol belongs to the night after it');
+  check(JSON.stringify([asDrink({ id: 1, t: 2, what: 'strong' }), asDrink({ id: 1, t: 2, what: 'coffee' }), asDrink({ id: 1, t: 2, what: 'alcohol' })].map((d) => [d.what, d.amount])) === '[["caffeine",200],["caffeine",100],["alcohol",1]]' && asDrink({ id: 1, t: 2, what: 'x' }) === null, 'Drinks logged before there were amounts stay');
   const late = { [day(0)]: night(0, -1, 7), [day(1)]: night(1, 2, 9) };
   check(drankBefore(late, [{ id: 1, t: dayStart(day(1)) + H, what: 'alcohol' }], day(1)).alcohol.length === 1, 'A drink after midnight belongs to the night that follows');
   check(effectOf('alcohol', days, analyze(days), []) === null && effectOf('alcohol', days, analyze(days), [drink(0, 21, 'alcohol')]).parts.length === 0, 'A few nights say nothing about a drink');

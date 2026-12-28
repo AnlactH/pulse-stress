@@ -3,10 +3,11 @@ import { api, finishSignIn, forgetToken, pasteCode, secret, setSecret, signIn, s
 import { sync } from './sync.mjs';
 import { ageOn, learnMix } from './personal.mjs';
 import { demoData } from './demo.mjs';
+import { DRINKS, amountFor, asDrink } from './habits.mjs';
 import { glow } from './draw.mjs';
-import { haptics } from './haptic.mjs';
+import { TICK, haptics, tapTicks } from './haptic.mjs';
 import { pack, unpack } from './move.mjs';
-import { ageNote, columns, daysAgo, esc, mood, page, pin, welcome, whichDay } from './screens.mjs';
+import { SLIDES, ageNote, columns, daysAgo, esc, mood, page, pin, welcome, whichDay } from './screens.mjs';
 
 const STORE = 'pulse-stress.data';
 const app = document.getElementById('app');
@@ -14,11 +15,14 @@ const today = () => wakingDay(Date.now());
 
 const load = () => {
   const blank = { clientId: '', age: '', birthday: '', sex: '', adjust: true, days: {}, checkIns: [], drinks: [], plans: [], syncedAt: null, sentAt: null };
-  try { return { ...blank, ...JSON.parse(localStorage.getItem(STORE)) }; } catch { return blank; }
+  try {
+    const known = { ...blank, ...JSON.parse(localStorage.getItem(STORE)) };
+    return { ...known, drinks: known.drinks.map(asDrink).filter(Boolean) };
+  } catch { return blank; }
 };
 const freshView = (picked = today()) => ({
   tab: 'today', picked, organ: null, part: null, metric: 'stress', range: 14, pick: null, week: null, cell: null,
-  weight: 'hrv', how: null, study: null, row: null, nights: null, more: null, sheet: false, log: 'feel', saved: null, // saved: time of the check-in just made
+  weight: 'hrv', how: null, study: null, row: null, nights: null, more: null, sheet: false, log: 'feel', amounts: {}, saved: null, // saved: time of the check-in just made
 });
 let data = load();
 let demo = false;
@@ -57,7 +61,9 @@ const stored = () => snapshot() + localStorage.getItem(STORE);
 
 /** @param keep keep what is being typed, for updates that the user did not ask for */
 function render({ keep = false } = {}) {
-  if (keep && sliding) { waiting = true; return; } // not under a moving finger
+  if (keep && sliding) { waiting = true; return; } // not under a finger
+  sliding = waiting = false;
+  delete document.body.dataset.sliding;
   drawn = stored();
   // Left open overnight: move on with the day.
   if (!demo && drawnOn !== today()) { if (ui.picked === drawnOn) ui.picked = today(); drawnOn = today(); compute(); }
@@ -72,14 +78,16 @@ function render({ keep = false } = {}) {
   for (const [id, value] of typed) { const field = document.getElementById(id); if (field) field.value = value; }
   if (keep && active) document.getElementById(active)?.focus({ preventScroll: true });
   bindDay();
+  for (const host of app.querySelectorAll('[data-slide]')) bindChart(host);
+  ticks.cover(app.querySelectorAll(ANY));
 }
 function tell(text) { note = text; render(); scrollTo({ top: 0 }); }
 
-let sliding = false; // a finger moves along the day chart
+let sliding = false; // a finger is on a chart
 let waiting = false; // an update that came in meanwhile
 let seen = null; // where the marker was left
 
-/** Sliding along the day chart. A sideways finger moves the marker, any other scrolls the page. */
+/** The day chart: only its marker moves, so the chart is never drawn again. */
 function bindDay() {
   const host = document.getElementById('slider');
   if (!host) return;
@@ -110,49 +118,124 @@ function bindDay() {
     return true;
   };
   show(seen?.day === day ? seen.column : all.reduce((best, w, i) => (w && w.score > (all[best]?.score ?? -1) ? i : best), 0));
+  slide(host, { move: (x) => show(Math.floor(x * all.length)), hover: true });
+  chart.onkeydown = (event) => {
+    const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+    if (by) { event.preventDefault(); show(at + by); }
+  };
+}
 
+/** The other charts: a finger picks what is nearest, and only that card is drawn again until it lifts. */
+function bindChart(host) {
+  const name = host.dataset.slide;
+  const { width, height } = host.querySelector('svg').viewBox.baseVal;
+  const spots = [...host.querySelectorAll(`[data-${name}]`)].map((spot) => {
+    const [x, y, w, h] = ['x', 'y', 'width', 'height'].map((a) => Number(spot.getAttribute(a)));
+    return { value: spot.dataset[name], x: x + w / 2, y: y + h / 2 };
+  });
+  let at = null;
+  slide(host, {
+    move(x, y) {
+      const far = (p) => Math.hypot(p.x - x * width, p.y - y * height);
+      const next = spots.reduce((best, p) => (far(p) < far(best) ? p : best)).value;
+      if (next === at) return false;
+      at = next;
+      picks[name](next);
+      redraw(host, SLIDES[name](state()));
+      return true;
+    },
+  });
+}
+/** Draws a card again around its chart. The switch over the chart has to stay, or the finger on it is lost. */
+function redraw(host, html) {
+  const box = document.createElement('template');
+  box.innerHTML = html;
+  const fresh = box.content.querySelector('.slider');
+  if (!fresh) return;
+  const card = [...fresh.parentElement.childNodes];
+  const middle = card.indexOf(fresh);
+  for (const node of [...host.parentElement.childNodes]) if (node !== host) node.remove();
+  host.before(...card.slice(0, middle));
+  host.after(...card.slice(middle + 1));
+  host.querySelector('svg').replaceWith(fresh.querySelector('svg'));
+}
+
+/**
+ * Sliding along a chart. A sideways finger belongs to the chart, any other scrolls the page.
+ * @param o.move shows what is at x and y, both as shares of the chart, and returns whether that is something new
+ * @param o.hover a mouse needs no button. The page is drawn only for updates that came in meanwhile
+ */
+function slide(host, { move, hover = false }) {
   const feel = haptics(host);
   let finger = null;
-  const under = (event) => {
+  let changed = false;
+  const step = (event) => {
     const box = finger?.box ?? host.getBoundingClientRect();
-    return Math.floor(((event.clientX - box.left) / box.width) * all.length);
+    const moved = move((event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height);
+    if (moved && !hover) changed = true;
+    return moved;
   };
-  const step = (event) => { if (show(under(event))) feel.step(); };
+  // A little later, as the tap itself still needs the switch. See haptic.mjs
+  const settle = () => setTimeout(() => {
+    if (!changed && !waiting) return;
+    if (host.isConnected) render({ keep: true });
+  }, 60);
   host.onpointerdown = (event) => {
-    if (event.pointerType !== 'touch') { show(under(event)); return; }
+    if (event.pointerType !== 'touch') { host.setPointerCapture(event.pointerId); step(event); return; }
     if (finger) return;
-    finger = { id: event.pointerId, x: event.clientX, y: event.clientY, last: event.clientY, way: null, box: host.getBoundingClientRect() };
+    sliding = true;
+    finger = { id: event.pointerId, x: event.clientX, y: event.clientY, last: event.clientY, at: event.timeStamp, speed: 0, way: null, box: host.getBoundingClientRect() };
   };
   host.onpointermove = (event) => {
-    if (event.pointerType !== 'touch') { show(under(event)); return; }
+    if (event.pointerType !== 'touch') { if (hover || event.buttons) step(event); return; }
     if (event.pointerId !== finger?.id) return;
     const [dx, dy] = [Math.abs(event.clientX - finger.x), Math.abs(event.clientY - finger.y)];
     if (!finger.way && Math.max(dx, dy) >= 4) {
       finger.way = dx >= dy ? 'along' : 'page';
       if (finger.way === 'page') feel.leave();
-      else { sliding = true; document.body.dataset.sliding = ''; }
+      else document.body.dataset.sliding = '';
     }
-    if (finger.way === 'along') step(event);
+    if (finger.way === 'along') { if (step(event)) feel.step(); }
     // The browser scrolls and cancels the touch before this. If it doesn't, scroll for it.
-    else if (finger.way === 'page' && dy > 24) scrollBy(0, finger.last - event.clientY);
+    else if (finger.way === 'page' && dy > 24) {
+      const by = finger.last - event.clientY;
+      finger.speed = by / Math.max(event.timeStamp - finger.at, 1);
+      scrollBy(0, by);
+    }
     finger.last = event.clientY;
+    finger.at = event.timeStamp;
   };
   host.onpointerup = host.onpointercancel = (event) => {
+    if (event.pointerType !== 'touch') { settle(); return; }
     if (event.pointerId !== finger?.id) return;
+    const { way, speed, at } = finger;
     if (event.type === 'pointercancel') feel.leave();
-    else { if (!finger.way) step(event); feel.up(); }
+    else {
+      if (!way) { if (step(event)) feel.step(); }
+      if (way === 'page' && event.timeStamp - at < 50) glide(speed);
+      feel.up();
+    }
     finger = null;
     sliding = false;
     delete document.body.dataset.sliding;
-    if (waiting) { waiting = false; render({ keep: true }); }
+    settle();
   };
   host.addEventListener('touchstart', () => feel.down(), { passive: true }); // now the touch belongs to the switch
   // Once the finger slides, the page stays still. The switch takes care of that itself when it is ready.
   host.addEventListener('touchmove', (event) => { if (finger?.way === 'along' && !feel.ready() && event.cancelable) event.preventDefault(); }, { passive: false });
-  chart.onkeydown = (event) => {
-    const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
-    if (by) { event.preventDefault(); show(at + by); }
+}
+
+let gliding = 0;
+/** The page rolls on after a swipe that it had to scroll by itself, and stops at the next touch. */
+function glide(speed) {
+  let before = performance.now();
+  const roll = (now) => {
+    scrollBy(0, speed * (now - before));
+    speed *= 0.997 ** (now - before);
+    before = now;
+    gliding = Math.abs(speed) > 0.03 ? requestAnimationFrame(roll) : 0;
   };
+  gliding = requestAnimationFrame(roll);
 }
 
 // MARK: Actions
@@ -295,6 +378,15 @@ function openDay(key) {
 }
 const toggle = (name) => (value) => { ui[name] = ui[name] === value ? null : value; render(); };
 const choose = (name, convert = (v) => v) => (value) => { ui[name] = convert(value); render(); };
+/** What can be picked on a chart, by a tap or by sliding along. */
+const picks = {
+  day(value) { ui.picked = value; },
+  pick(value) { ui.pick = value; },
+  debt(value) { ui.pick = value; }, // the same day, on the sleep debt
+  bed(value) { ui.pick = value; }, // or on the bedtimes
+  week(value) { ui.week = value; },
+  cell(value) { const [day, hour] = value.split(','); ui.cell = [day, Number(hour)]; },
+};
 
 /** What a tap on data-<name> does. */
 const taps = {
@@ -313,16 +405,11 @@ const taps = {
     const next = addDays(ui.picked, Number(value));
     if (daysAgo(next) >= 0) { ui.picked = next; render(); }
   },
-  day: choose('picked'),
+  ...Object.fromEntries(Object.entries(picks).map(([name, set]) => [name, (value) => { set(value); render(); }])),
   organ: toggle('organ'),
   part: toggle('part'),
   metric: choose('metric'),
   range: choose('range', Number),
-  pick: choose('pick'),
-  debt: choose('pick'), // the same day, tapped on the sleep debt
-  bed: choose('pick'), // or on the bedtimes
-  week: choose('week'),
-  cell: choose('cell', (v) => [v.split(',')[0], Number(v.split(',')[1])]),
   weight: choose('weight'),
   how: toggle('how'),
   study: toggle('study'),
@@ -340,7 +427,13 @@ const taps = {
     save();
     render();
   },
-  drink(what) { const t = Date.now(); data.drinks.push({ id: t, t, what }); save(); render(); },
+  drink(what) { const t = Date.now(); data.drinks.push({ id: t, t, what, amount: amountFor(what, data.drinks, ui.amounts) }); save(); render(); },
+  amount(value) {
+    const [what, way] = value.split(',');
+    const { step, least, most } = DRINKS[what];
+    ui.amounts[what] = Math.min(Math.max(amountFor(what, data.drinks, ui.amounts) + Number(way) * step, least), most);
+    render();
+  },
   undrink(id) { data.drinks = data.drinks.filter((d) => d.id !== Number(id)); save(); render(); },
   plan(kind) {
     const { value } = document.getElementById('plan-date');
@@ -353,15 +446,23 @@ const taps = {
   sent() { data.sentAt = Date.now(); save(); },
 };
 const ANY = Object.keys(taps).map((name) => `[data-${name}]`).join();
+const ticks = tapTicks();
+const COPIES = ['copySecret', 'copyData']; // the browser only allows these during the tap itself
 
 function tap(event) {
   const target = event.target.closest(ANY);
   if (!target || target.disabled) return;
   const name = Object.keys(taps).find((n) => n in target.dataset);
   const value = target.dataset[name];
-  taps[name](value);
-  // The page was drawn again, so give the focus back to the same control.
-  if (name !== 'do') [...app.querySelectorAll(`[data-${name}]`)].find((x) => x.dataset[name] === value && x.tabIndex >= 0)?.focus({ preventScroll: true });
+  const run = () => {
+    taps[name](value);
+    // The page was drawn again, so give the focus back to the same control.
+    if (name !== 'do') [...app.querySelectorAll(`[data-${name}]`)].find((x) => x.dataset[name] === value && x.tabIndex >= 0)?.focus({ preventScroll: true });
+  };
+  ticks.tap();
+  // The label flips the switch after this. Drawn again before that, it would be gone.
+  if (event.target.htmlFor === TICK && !COPIES.includes(value)) setTimeout(run);
+  else run();
 }
 app.addEventListener('click', tap);
 // The age below follows the birthday while it is being entered.
@@ -383,7 +484,7 @@ function drankAt(id, value) {
 }
 // The frame around the current control only helps with a keyboard, so a tap takes it away.
 addEventListener('keydown', (event) => { if (event.key === 'Tab' || event.key.startsWith('Arrow')) document.body.dataset.keys = ''; }, true);
-addEventListener('pointerdown', () => { delete document.body.dataset.keys; }, true);
+addEventListener('pointerdown', () => { delete document.body.dataset.keys; cancelAnimationFrame(gliding); }, true);
 app.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && ui.sheet) actions.sheet();
   else if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('rect[tabindex]')) { event.preventDefault(); tap(event); }

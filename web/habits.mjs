@@ -41,14 +41,35 @@ export function rhythm(days, key, count = 14) {
   return { bed, rise, still, nights, onTime: nights.filter((n) => Math.abs(n.off) <= ON_TIME).length };
 }
 
-// MARK: Drinks, {id, t, what}
+// MARK: Drinks, {id, t, what, amount}
 
-/** `clear` is how many hours before bed it no longer shortens sleep (Gardiner 2023). */
+/** Amounts in mg of caffeine and in drinks. `usual` is offered first, one tap changes it by `step`. */
 export const DRINKS = {
-  coffee: { name: 'Coffee', size: '100 mg caffeine', kind: 'caffeine', clear: 8.8 },
-  strong: { name: 'Pre‑workout', size: '200 mg caffeine', kind: 'caffeine', clear: 13.2 },
-  alcohol: { name: 'Alcohol', size: '1 drink', kind: 'alcohol' },
+  caffeine: { name: 'Coffee / tea', usual: 100, step: 25, least: 25, most: 600 },
+  alcohol: { name: 'Alcohol', usual: 1, step: 1, least: 1, most: 20 },
 };
+/** "150 mg", "2 drinks" */
+export const amountOf = (what, amount) => (what === 'caffeine' ? `${amount} mg` : `${amount} ${amount === 1 ? 'drink' : 'drinks'}`);
+/** A stored drink, or null if it is none. The first version only knew a coffee, a pre-workout and one drink. */
+export function asDrink({ id, t, what, amount }) {
+  const [kind, old] = what === 'coffee' ? ['caffeine', 100] : what === 'strong' ? ['caffeine', 200] : [what];
+  if (!Object.hasOwn(DRINKS, kind)) return null;
+  const { least, most, usual } = DRINKS[kind];
+  return { id, t, what: kind, amount: amount == null ? (kind === what ? usual : old) : amount >= least && amount <= most ? Number(amount) : usual };
+}
+/** The amount offered: the one just chosen, or that of the last time. */
+export const amountFor = (what, drinks, chosen) => chosen?.[what] ?? drinks.filter((d) => d.what === what).sort((a, b) => b.t - a.t)[0]?.amount ?? DRINKS[what].usual;
+
+// When does caffeine no longer shorten sleep? 107 mg from 8.8 hours before bed on, and 217.5 mg from 13.2
+// (Gardiner 2023). Both leave the same 26 mg at bedtime if half is gone every 4.3 hours, which is close to what
+// is known of caffeine. So this one limit serves for any amount, and for several cups together.
+const HALF = (13.2 - 8.8) / Math.log2(217.5 / 107); // hours
+export const LEFT = 107 * 0.5 ** (8.8 / HALF); // mg
+/** What is left of some drinks at a later time, in mg. */
+export const leftAt = (drinks, t) => drinks.filter((d) => d.what === 'caffeine' && d.t <= t).reduce((a, d) => a + d.amount * 0.5 ** ((t - d.t) / HOUR / HALF), 0);
+/** How many hours before bed an amount has to be drunk, with `there` mg left of others by then. Infinity if those are too much already. */
+export const hoursBefore = (amount, there = 0) => (there >= LEFT ? Infinity : Math.max(0, HALF * Math.log2(amount / (LEFT - there))));
+
 export const WITH = 5; // nights after a drink
 export const WITHOUT = 10; // and others that a comparison needs
 
@@ -58,8 +79,8 @@ export function drankBefore(days, drinks, key) {
   const noon = dayStart(key) - 12 * HOUR; // a waking day never starts or ends further away than this
   const all = drinks.filter((d) => Math.abs(d.t - noon) < 24 * HOUR && dayOf(d.t, days) === addDays(key, -1) && !(d.t >= bed));
   return {
-    alcohol: all.filter((d) => DRINKS[d.what].kind === 'alcohol'),
-    caffeine: all.filter((d) => DRINKS[d.what].kind === 'caffeine' && bed - d.t < DRINKS[d.what].clear * HOUR),
+    alcohol: all.filter((d) => d.what === 'alcohol'),
+    caffeine: leftAt(all, bed) > LEFT ? all.filter((d) => d.what === 'caffeine') : [],
   };
 }
 
@@ -94,18 +115,19 @@ const SURE = 2.81; // a difference that chance alone makes once in 200 compariso
  * What alcohol or late caffeine does to the user's nights. Nights count from the first one logged, as
  * nobody knows what was drunk before. They are compared within the same week, so that stressful
  * weeks don't get mixed in, and with the weekday, the bedtime and the exercise held the same.
- * @returns {{kind, after, other, parts: {signal, by, clear}[]} | null} `by` in ms, bpm and hours
+ * @returns {{kind, after, other, amount, parts: {signal, by, clear}[]} | null} `by` in ms, bpm and hours, `amount` on average
  */
 export function effectOf(kind, days, results, drinks) {
-  const first = drinks.filter((d) => DRINKS[d.what].kind === kind).map((d) => dayOf(d.t, days)).sort()[0];
+  const first = drinks.filter((d) => d.what === kind).map((d) => dayOf(d.t, days)).sort()[0];
   if (!first) return null;
   const nights = Object.keys(results).filter((k) => k > first && results[k].night.components.length).map((k) => ({ k, bed: bedAndRise(days[k])?.bed })).filter((n) => n.bed != null).map(({ k, bed }) => {
     const count = Math.round((dayStart(k) - dayStart(first)) / (24 * HOUR));
     const load = (days[addDays(k, -1)]?.sport ?? []).reduce((a, x) => a + (x.load ?? 0), 0) / 100;
-    return { parts: results[k].night.components, after: drankBefore(days, drinks, k)[kind].length > 0, bed, load, week: Math.floor((count - 1) / 7), weekday: new Date(dayStart(k)).getDay() };
+    const amount = drankBefore(days, drinks, k)[kind].reduce((a, d) => a + d.amount, 0);
+    return { parts: results[k].night.components, after: amount > 0, amount, bed, load, week: Math.floor((count - 1) / 7), weekday: new Date(dayStart(k)).getDay() };
   });
   const after = nights.filter((n) => n.after).length;
-  const found = { kind, after, other: nights.length - after, parts: [] };
+  const found = { kind, after, other: nights.length - after, amount: after ? nights.reduce((a, n) => a + n.amount, 0) / after : 0, parts: [] };
   if (after < WITH || found.other < WITHOUT) return found;
   const weeks = [...new Set(nights.map((n) => n.week))].slice(1);
   for (const signal of ['hrv', 'rhr', 'sleep']) {

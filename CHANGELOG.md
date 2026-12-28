@@ -44,7 +44,7 @@ All notable changes to this project are documented here. The format is based on
   - Long high stretches are pointed out when they are rare for the person, about 1 day in 20.
 - **Bedtime, drinks and big days** in the web tracker. None of them changes the stress score.
   - Bedtime: how far each night was from the usual one, and how many were within 30 minutes.
-  - A log for caffeine and alcohol, as Google passes on only how much was drunk, not what. After enough nights it shows
+  - A log for caffeine in mg and alcohol in drinks, as Google passes on only how much was drunk, not what. After enough nights it shows
     what each does to HRV, pulse and sleep, only if chance hardly explains it. After logged alcohol there is no illness sign.
   - A match, exam, interview or other day shows the sleep in the week before, next to a goal.
   - Sitting opens to a comparison with others. The study behind it is in the research notes.
@@ -53,7 +53,7 @@ All notable changes to this project are documented here. The format is based on
   - A night that Google splits in two, after more than an hour awake, counts as one. Before, half of it could count as
     calm sitting, and the bedtime was wrong. The last 35 days are worked out again once.
   - "When it rises" names an hour only if it clearly stands out, and the fitness age a change only from 0.8 years.
-  - "Copy my data" takes the logs along. Ten more studies are listed, 38 in all.
+  - "Copy my data" takes the logs along. Twelve more studies are listed, 40 in all.
 - **Alerts and reminders** from the widget, which looks at the score whenever iOS updates it. Alerts
   come when stress stays unusually high or an illness is likely, at most a few a day and never at
   night. Reminders show the newest score at set times. iOS keeps them, so nothing runs in between.
@@ -83,6 +83,8 @@ All notable changes to this project are documented here. The format is based on
   low to a soft red when it is high, without steps.
 - The day chart in the web tracker vibrates at each step while a finger slides along it, also on
   iPhones (iOS 18 or later), and no longer redraws itself for every movement.
+- Every tap in the web tracker vibrates, and all charts by day, night, hour or week can be slid
+  along like the day chart, with a vibration at each step.
 - A new icon for the web tracker, a heart of dots on white. iPhones keep the icon an app was added
   with, and each added copy has its own storage, so the check-ins and settings can be copied over.
 - **Body age** in the web tracker: years above or below the real age, from cardio fitness, resting

@@ -154,7 +154,7 @@ function uneven(count, stress = () => 0) {
     const drinks = [];
     for (let i = 20; i < 89; i++) {
       if (random() > (weeks(i) || i % 7 > 3 ? 0.45 : 0.1)) continue;
-      drinks.push({ id: i, t: dayStart(addDays(FIRST, i)) + 21 * HOUR, what: 'alcohol' });
+      drinks.push({ id: i, t: dayStart(addDays(FIRST, i)) + 21 * HOUR, what: 'alcohol', amount: 1 });
       const night = days[addDays(FIRST, i + 1)];
       night.rhr += rise;
       night.hrv = Math.round(night.hrv * fall);
