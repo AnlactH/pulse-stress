@@ -890,8 +890,9 @@ function drinkLog(s) {
   const cup = amountFor('caffeine', s.data.drinks, s.ui.amounts);
   const bed = usual && dayStart(addDays(today(), 1)) + usual.bed * HOUR;
   const before = usual && hoursBefore(cup, leftAt(recent, bed));
-  const advice = !usual ? 'Tea has about 50 mg, a coffee 100 and a pre‑workout 200.'
-    : `Tea has about 50 mg, a coffee 100 and a pre‑workout 200. ${before === Infinity ? `What you logged can still shorten your sleep at your usual bedtime, ${about(usual.bed)}.` : `For your usual bedtime, ${about(usual.bed)}, studies suggest ${recent.some((d) => d.what === 'caffeine') ? 'another ' : ''}${cup} mg by ${about(usual.bed - before)}.`}`;
+  const guide = 'Tea has about 50 mg and a coffee 100. One drink is about a 12 oz bottle of beer.';
+  const advice = !usual ? guide
+    : `${guide} ${before === Infinity ? `What you logged can still shorten your sleep at your usual bedtime, ${about(usual.bed)}.` : `For your usual bedtime, ${about(usual.bed)}, studies suggest ${recent.some((d) => d.what === 'caffeine') ? 'another ' : ''}${cup} mg by ${about(usual.bed - before)}.`}`;
   return `<div class="line"><h2>What did you drink?</h2></div>
     <div class="picks two">${cards.join('')}</div>
     ${recent.length ? `<div class="logged">${recent.map((d) => `<div class="line"><label for="drink-${d.id}">${DRINKS[d.what].name}, ${amountOf(d.what, d.amount)}<br><small class="soft" id="on-${d.id}">${whichDay(d.t)}</small></label><input type="time" id="drink-${d.id}" value="${format24(d.t)}">${remove('undrink', d.id, DRINKS[d.what].name.toLowerCase())}</div>`).join('')}</div>` : ''}

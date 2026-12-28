@@ -308,6 +308,7 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   const logged = shows({ ...s, drinks: [{ id: 7, t: now - 60_000, what: 'caffeine', amount: 150 }, { id: 8, t: now - 3 * 86_400_000, what: 'alcohol', amount: 20 }] }, { sheet: true, log: 'drink' });
   check(logged.includes('id="drink-7"') && !logged.includes('id="drink-8"') && plain(logged).includes('Coffee / tea, 150 mg') && /another 150 mg by \d|can still shorten/.test(plain(logged)), 'The log shows the drinks of the last day, each with its amount and time, and when caffeine is late');
   check((logged.match(/data-drink=/g) ?? []).length === 2 && logged.includes('aria-label="Add 150 mg, Coffee / tea"') && /data-amount="alcohol,1"[^>]*disabled/.test(logged) && !/data-amount="alcohol,-1"[^>]*disabled/.test(logged), 'Two drinks are offered with the amount of the last time, and it stays within limits');
+  check(plain(logged).includes('One drink is about a 12 oz bottle of beer.') && !/pre.workout/i.test(plain(logged)), 'The log says how much a tea, a coffee and one drink are');
   check(!/you need/i.test(plain(shows(s))) && shows(s).includes('data-nights="on"'), 'The sleep debt on the home page comes without the hours needed');
   const open = plain(shows(s, { more: 'sitting', picked: addDays(TODAY, -1) }));
   const notes = plain(shows(s, { tab: 'score', study: 'sitting' }));
