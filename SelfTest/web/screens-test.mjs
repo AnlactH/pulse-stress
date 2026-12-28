@@ -291,7 +291,8 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   const logged = shows({ ...s, drinks: [{ id: 7, t: now - 60_000, what: 'coffee' }, { id: 8, t: now - 3 * 86_400_000, what: 'alcohol' }] }, { sheet: true, log: 'drink' });
   check(logged.includes('id="drink-7"') && !logged.includes('id="drink-8"') && /last coffee by \d/.test(plain(logged)), 'The log shows the drinks of the last day, each with its time, and when caffeine is late');
   const open = plain(shows(s, { more: 'sitting', picked: addDays(TODAY, -1) }));
-  check(open.includes('1,700 to 5,500 more steps') && open.includes('no number did') && !plain(shows(s, { picked: addDays(TODAY, -1) })).includes('1,700'), 'Sitting opens to the steps that make up for it, with the limits');
+  const notes = plain(shows(s, { tab: 'score', study: 'sitting' }));
+  check(/Steps [\d,–]+ [\d,–]+ 7,416/.test(open) && !open.includes('1,700') && notes.includes('1,700 to 5,500 more steps') && notes.includes('no number did'), 'Sitting opens to a comparison only, and what the study found is in the research notes');
 }
 
 // A day that went on after midnight, with check-ins from both sides of it.

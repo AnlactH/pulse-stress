@@ -47,7 +47,7 @@ All notable changes to this project are documented here. The format is based on
   - A log for caffeine and alcohol, as Google passes on only how much was drunk, not what. After enough nights it shows
     what each does to HRV, pulse and sleep, only if chance hardly explains it. After logged alcohol there is no illness sign.
   - A match, exam, interview or other day shows the sleep in the week before, next to a goal.
-  - Sitting opens to a comparison with others and the steps that made up for it in a study.
+  - Sitting opens to a comparison with others. The study behind it is in the research notes.
   - Checked on invented people with messy lives: drinks are compared within the same week, with weekday, bedtime and
     exercise held the same, as stressful weeks and late nights were blamed on the drink before.
   - A night that Google splits in two, after more than an hour awake, counts as one. Before, half of it could count as

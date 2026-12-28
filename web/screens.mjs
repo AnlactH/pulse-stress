@@ -234,8 +234,7 @@ function seated(s) {
   const count = (n) => (n == null ? '–' : Math.round(n).toLocaleString());
   // The two numbers of the study are the middle of 15,327 people (Zheng 2026).
   return more(s, 'sitting', 'seat', 'Sitting', small, `${(sat / 60).toFixed(1)}<small class="soft"> h</small>`, `<table class="nights wide"><thead><tr><th scope="col"></th><th scope="col">${key === today() ? 'Today' : 'This day'}</th><th scope="col">Usual</th><th scope="col">Others</th></tr></thead>
-    <tbody><tr><th scope="row">Sitting</th><td>${inHours(sat)}</td><td>${usual == null ? '–' : inHours(usual)}</td><td>11.6 h</td></tr><tr><th scope="row">Steps</th><td>${count(steps)}</td><td>${count(walked)}</td><td>${count(7416)}</td></tr></tbody></table>
-    <p class="soft">Others are the middle of 15,327 Fitbit users in ${studyLink('a study', 41946734)}. Those who sat 14 h a day instead of 8 got several illnesses more often. For six of them, such as high blood pressure and diabetes, 1,700 to 5,500 more steps a day made up for it. For heart disease, no number did. It shows who got ill, not what caused it.</p>`);
+    <tbody><tr><th scope="row">Sitting</th><td>${inHours(sat)}</td><td>${usual == null ? '–' : inHours(usual)}</td><td>11.6 h</td></tr><tr><th scope="row">Steps</th><td>${count(steps)}</td><td>${count(walked)}</td><td>${count(7416)}</td></tr></tbody></table>`);
 }
 
 const inHours = (minutes) => `${(minutes / 60).toFixed(1)} h`;
@@ -799,7 +798,7 @@ const RESEARCH = [
     ['Schwartz 2015, Physiology and Behavior', 26325012, '12 college tennis players aimed for 9 hours a night for a week, naps included. They slept 8.9 instead of 7.1 hours, and 42% instead of 36% of their serves were in. Few players and no comparison group, so practice could be part of it.'],
     ['Okano 2019, npj Science of Learning', 31583118, '88 students with a wearable. Longer, better and more regular sleep in the weeks before a test went with better grades. The single night before made no difference.'],
     ['Rupp 2009, Sleep', 19294951, '24 adults. Those who spent 10 hours in bed for a week stayed more alert when their nights were cut short afterwards.']]],
-  ['sitting', 'Sitting', [['Zheng 2026, Nature Communications', 41946734, '15,327 adults with a Fitbit. Sitting 14 instead of 8 hours a day went with more illness. 1,700 more steps a day made up for it with obesity, 2,200 with high blood pressure, 5,300 with diabetes. For heart disease, no number did.', 'one author gets research money from Google, which owns Fitbit']]],
+  ['sitting', 'Sitting', [['Zheng 2026, Nature Communications', 41946734, '15,327 Fitbit users. The middle one sat 11.6 h and took 7,416 steps a day, which is what the Sitting row shows as “Others”. Those who sat 14 h a day instead of 8 got several illnesses more often. For six of them, such as high blood pressure and diabetes, 1,700 to 5,500 more steps a day made up for it. For heart disease, no number did. It shows who got ill, not what caused it.', 'one author gets research money from Google, which owns Fitbit']]],
   ['fitness', 'Cardio fitness', [
     ['Lang 2024, British Journal of Sports Medicine', 38599681, 'Each step in fitness (3.5 ml/kg/min) went with an 11 to 17% lower risk of dying. Fitness age uses 11%.'],
     ['Kaminsky 2015, Mayo Clinic Proceedings', 26455884, 'Typical fitness by age and sex, measured on treadmills.']]],
