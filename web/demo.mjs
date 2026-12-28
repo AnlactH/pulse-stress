@@ -64,6 +64,8 @@ export function demoData() {
   }
   const at = (ago, h, what, amount, n) => ({ id: n + 1, t: dayStart(addDays(today, -ago)) + h * H, what, amount });
   const drinks = [[20, 20, 'alcohol', 2], [18, 21, 'alcohol', 1], [16, 20.5, 'alcohol', 2], [15, 21, 'alcohol', 1], [10, 20, 'alcohol', 3], [13, 16, 'caffeine', 100], [7, 15.5, 'caffeine', 100], [1, 8.5, 'caffeine', 200], [1, 15, 'caffeine', 50]].map((d, n) => at(...d, n));
+  // Two cups earlier on, so that there is caffeine in the body to show.
+  for (const [ago, mg] of [[6.5, 100], [2.5, 75]]) drinks.push({ id: now - ago * H, t: now - ago * H, what: 'caffeine', amount: mg });
   // Before noon there is little to see for today yet.
   return { clientId: '', birthday: `${today.slice(0, 4) - 38}${today.slice(4, 8)}01`, age: '38', sex: '', adjust: true, days, checkIns: checkIns.sort((a, b) => a.t - b.t), drinks, plans: [{ date: addDays(today, 3), kind: 'match' }], syncedAt: null, show: new Date(now).getHours() < 13 ? addDays(today, -5) : today };
 }

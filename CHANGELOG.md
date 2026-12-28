@@ -54,6 +54,17 @@ All notable changes to this project are documented here. The format is based on
     calm sitting, and the bedtime was wrong. The last 35 days are worked out again once.
   - "When it rises" names an hour only if it clearly stands out, and the fitness age a change only from 0.8 years.
   - "Copy my data" takes the logs along. Twelve more studies are listed, 40 in all.
+- **Caffeine in you**, a card on the home page while any is left: how many mg are in the body now, how
+  fast that falls, the whole day as a chart to slide along, and how much will be left at the usual bedtime.
+  - Height, weight and anything that slows caffeine down can be entered in Settings, next to birthday and
+    sex. They are only used here, and only what is entered is used; the rest is a typical adult.
+  - How fast it leaves is worked out as body water (Watson 1980) divided by how fast the liver breaks it
+    down (786 adults, Tantcheva-Poór 1999), anchored at the 4.3 h that the two sleep limits agree on. Taking up
+    a cup is spread over the first hour, as it was measured. Five more studies are listed, 45 in all.
+  - Checked against what studies measured: smokers 2.9 h against 3.0 measured, the pill 1.4 times slower,
+    young and old alike, and both sleep limits come back out at 8.8 and 13.2 hours. Body size alone only
+    moves the half-life between about 3.5 and 5 h, while two people of the same size differ far more.
+  - The drink log's advice used the bedtime of the night after, so caffeine already drunk did not count.
 - **Alerts and reminders** from the widget, which looks at the score whenever iOS updates it. Alerts
   come when stress stays unusually high or an illness is likely, at most a few a day and never at
   night. Reminders show the newest score at set times. iOS keeps them, so nothing runs in between.

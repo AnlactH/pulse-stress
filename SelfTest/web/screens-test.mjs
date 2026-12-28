@@ -30,7 +30,7 @@ function score(data) {
 function screen(data, view = {}, more = {}) {
   if (!scored.has(data)) score(data);
   const { standard, learned, tuned } = scored.get(data);
-  return { data, standard, tuned, learned, results: data.adjust ? tuned : standard, demo: false, busy: null, note: null, ...more, ui: { ...VIEW, picked: TODAY, ...view } };
+  return { data, standard, tuned, learned, results: data.adjust ? tuned : standard, demo: false, busy: null, note: null, now: Date.now(), ...more, ui: { ...VIEW, picked: TODAY, ...view } };
 }
 let drawnScreens = 0;
 const wrong = [];
@@ -139,11 +139,11 @@ const of = (signal) => day.night.components.find((c) => c.signal === signal).sco
 check(['hrv', 'rhr', 'sleep'].every((metric) => felt({ tab: 'trends', metric }) === of(metric)) && ['sleep', 'resp', 'hrv', 'temp'].every((organ) => felt({ organ }) === of(organ))
   && felt({ organ: 'heart' }) === Math.max(of('hrv'), of('rhr')) && felt({ tab: 'trends', metric: 'hrv', pick: addDays(TODAY, -1) }) !== of('hrv') && felt({ tab: 'body' }) < 50 && mood(screen({ ...sample(), days: {} }, { organ: 'hrv' })) == null, 'The background follows the reading that is open');
 const topics = [...ownPage.matchAll(/data-study="(\w+)"/g)].map(([, study]) => shows(sample(), { tab: 'score', study }));
-const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">\p{Lu}[\p{L} ]+ (?:19|20)\d\d[ab]?, /gu)].map((m) => m[1]));
-check(papers.every((p) => p.length) && papers.length === 16 && new Set(papers.flat()).size === 40 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 40 studies behind the formulas');
+const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">\p{Lu}[\p{L} -]+ (?:19|20)\d\d[ab]?, /gu)].map((m) => m[1]));
+check(papers.every((p) => p.length) && papers.length === 17 && new Set(papers.flat()).size === 45 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 45 studies behind the formulas');
 const origins = [...ownPage.matchAll(/data-how="(\w+)"/g)].map(([, how]) => shows(sample(), { tab: 'score', how }).match(/<p class="soft sources">(.*?)<\/p>/)?.[1] ?? '');
 const cited = origins.map((html) => [...html.matchAll(/nih\.gov\/(\d+)\//g)].map((m) => m[1]));
-check(origins.length === 13 && origins.every((html, i) => (cited[i].length ? html.startsWith('Sources: ') && new Set(cited[i]).size === cited[i].length : html.startsWith('Not from a study'))) && cited.flat().every((number) => papers.flat().includes(number)) && cited.filter((c) => c.length).length === 9, 'Every formula says which studies it rests on, or that there are none');
+check(origins.length === 14 && origins.every((html, i) => (cited[i].length ? html.startsWith('Sources: ') && new Set(cited[i]).size === cited[i].length : html.startsWith('Not from a study'))) && cited.flat().every((number) => papers.flat().includes(number)) && cited.filter((c) => c.length).length === 10, 'Every formula says which studies it rests on, or that there are none');
 check(plain(ownPage).indexOf('A guide, not a rule') > plain(ownPage).indexOf('Living with scores'), 'The note that the score is only a guide comes last');
 {
   const { reminder } = await import('../../web/screens.mjs');
@@ -254,7 +254,7 @@ const css = readFileSync(new URL('../../web/style.css', import.meta.url), 'utf8'
   const onPage = [...pages.matchAll(/data-slide="(\w+)"/g)].map((m) => m[1]);
   const still = (html) => html.replace(/--from:-?\d+/g, ''); // where the last animation of a pill began
   const spotsOf = (name) => (pages.match(new RegExp(`<rect class="(hit|cell)" data-${name}=`, 'g')) ?? []).length;
-  check(Object.keys(SLIDES).sort().join() === [...onPage].sort().join() && onPage.length === 6 && Object.entries(SLIDES).every(([name, card]) => spotsOf(name) > 1 && card(s).split('class="slider"').length === 2 && still(pages).includes(still(card(s)))), 'Every chart with days, nights, hours or weeks can be slid along, and draws only its own card');
+  check(Object.keys(SLIDES).sort().join() === [...onPage].sort().join() && onPage.length === 7 && Object.entries(SLIDES).every(([name, card]) => spotsOf(name) > 1 && card(s).split('class="slider"').length === 2 && still(pages).includes(still(card(s)))), 'Every chart with days, nights, hours or weeks can be slid along, and draws only its own card');
 }
 const invisible = /className = '(.+?)'/.exec(readFileSync(new URL('../../web/haptic.mjs', import.meta.url), 'utf8'))[1];
 const drawn = readFileSync(new URL('../../web/screens.mjs', import.meta.url), 'utf8');
@@ -275,16 +275,16 @@ const tag = '<img src=x>';
 check(![shows({ ...sample(), clientId: tag, age: tag }, { tab: 'score', row: 'google' }, { note: tag, busy: tag }), welcome(screen({ ...sample(), clientId: tag }, {}, { note: tag }))].join().includes(tag), 'Text from outside is never read as HTML');
 {
   const { pack, unpack } = await import('../../web/move.mjs');
-  const mine = { ...sample(), clientId: '12-ab.apps.googleusercontent.com', birthday: '1986-03-04', age: '40', sex: 'female', adjust: false, checkIns: [{ t: now - 5e7, level: 2, score: 41.5 }, { t: now, level: 5, score: null }] };
+  const mine = { ...sample(), clientId: '12-ab.apps.googleusercontent.com', birthday: '1986-03-04', age: '40', sex: 'female', height: '165', weight: '60.5', habit: 'pill', adjust: false, checkIns: [{ t: now - 5e7, level: 2, score: 41.5 }, { t: now, level: 5, score: null }] };
   const text = pack(mine, 'GOCSPX-made_up-1');
   const back = unpack(`  ${text}\n`, TODAY);
-  const { clientId, birthday, age, sex, adjust } = mine;
-  check(JSON.stringify(back) === JSON.stringify({ secret: 'GOCSPX-made_up-1', about: { clientId, birthday, age, sex, adjust }, checkIns: mine.checkIns, drinks: mine.drinks, plans: mine.plans }), 'Check-ins, logs and settings arrive unchanged in a new copy of the app');
+  const { clientId, birthday, age, sex, height, weight, habit, adjust } = mine;
+  check(JSON.stringify(back) === JSON.stringify({ secret: 'GOCSPX-made_up-1', about: { clientId, birthday, age, sex, height, weight, habit, adjust }, checkIns: mine.checkIns, drinks: mine.drinks, plans: mine.plans }), 'Check-ins, logs and settings arrive unchanged in a new copy of the app');
   const inside = atob(text.split(':')[1]);
   check(!/"(days|refresh|token|hrv|rhr|sleeps)"/.test(inside) && inside.length < 1500, 'The copied text holds no readings and no Google sign-in');
   const odd = (value) => unpack(`stress-data:${btoa(JSON.stringify(value))}`, TODAY);
-  const bad = odd({ clientId: '<img src=x>', secret: 'a b', birthday: '2999-01-01', age: '<b>', sex: 'x', checkIns: [[now, 9, 1], ['x', 1, 1], [now, 3, '<i>'], null, [now, 1, 500]], drinks: [['<i>', now, 'coffee'], [1, now, '<b>'], [1, now, 'constructor'], [2, now, 'alcohol'], [3, now, 'caffeine', '<b>'], 5], plans: [['<i>', 'match'], [TODAY, 'x'], [TODAY, 'exam']] });
-  check(JSON.stringify(bad) === JSON.stringify({ secret: '', about: { clientId: '', birthday: '', age: '', sex: '', adjust: true }, checkIns: [{ t: now, level: 3, score: null }, { t: now, level: 1, score: null }], drinks: [{ id: 2, t: now, what: 'alcohol', amount: 1 }, { id: 3, t: now, what: 'caffeine', amount: 100 }], plans: [{ date: TODAY, kind: 'exam' }] })
+  const bad = odd({ clientId: '<img src=x>', secret: 'a b', birthday: '2999-01-01', age: '<b>', sex: 'x', height: 500, weight: '<i>', habit: 'constructor', checkIns: [[now, 9, 1], ['x', 1, 1], [now, 3, '<i>'], null, [now, 1, 500]], drinks: [['<i>', now, 'coffee'], [1, now, '<b>'], [1, now, 'constructor'], [2, now, 'alcohol'], [3, now, 'caffeine', '<b>'], 5], plans: [['<i>', 'match'], [TODAY, 'x'], [TODAY, 'exam']] });
+  check(JSON.stringify(bad) === JSON.stringify({ secret: '', about: { clientId: '', birthday: '', age: '', sex: '', height: '', weight: '', habit: '', adjust: true }, checkIns: [{ t: now, level: 3, score: null }, { t: now, level: 1, score: null }], drinks: [{ id: 2, t: now, what: 'alcohol', amount: 1 }, { id: 3, t: now, what: 'caffeine', amount: 100 }], plans: [{ date: TODAY, kind: 'exam' }] })
     && ['', 'hello', 'stress-data:%%', 'stress-data:bnVsbA==', btoa('{"checkIns":[]}')].every((x) => unpack(x, TODAY) === null) && odd({}) === null, 'Text from elsewhere cannot bring in anything odd');
   check(shows(sample(), { tab: 'score', row: 'data' }).includes('data-do="copyData"') && !shows({ ...sample(), show: TODAY }, { tab: 'score', row: 'data' }, { demo: true }).includes('copyData'), 'The data can be copied in the settings, but not from the sample');
   check(welcome(screen({ ...sample(), clientId: '' }, {})).includes('id="moved"') && !welcome(screen({ ...sample(), clientId }, {})).includes('id="moved"'), 'A new copy of the app offers to take the data over');

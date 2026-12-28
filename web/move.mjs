@@ -4,7 +4,7 @@
 // The readings are left out, because they load again from Google. So is the Google sign-in:
 // with it, the copied text alone would open the health data.
 
-import { PLANS, asDrink } from './habits.mjs';
+import { HABITS, PLANS, asDrink } from './habits.mjs';
 import { ageOn } from './personal.mjs';
 
 const MARK = 'stress-data:';
@@ -14,8 +14,8 @@ const rows = (list) => (Array.isArray(list) ? list.filter(Array.isArray) : []);
 
 /** The text to copy. */
 export function pack(data, secret) {
-  const { clientId, birthday, age, sex, adjust, checkIns, drinks, plans } = data;
-  return MARK + btoa(JSON.stringify({ clientId, secret: secret ?? '', birthday, age, sex, adjust, checkIns: checkIns.map((c) => [c.t, c.level, c.score]), drinks: drinks.map((d) => [d.id, d.t, d.what, d.amount]), plans: plans.map((p) => [p.date, p.kind]) }));
+  const { clientId, birthday, age, sex, height, weight, habit, adjust, checkIns, drinks, plans } = data;
+  return MARK + btoa(JSON.stringify({ clientId, secret: secret ?? '', birthday, age, sex, height, weight, habit, adjust, checkIns: checkIns.map((c) => [c.t, c.level, c.score]), drinks: drinks.map((d) => [d.id, d.t, d.what, d.amount]), plans: plans.map((p) => [p.date, p.kind]) }));
 }
 
 /** What the text holds, or null if it is not one of ours. Anything odd in it is left out. */
@@ -24,6 +24,7 @@ export function unpack(text, day) {
   try { given = JSON.parse(atob(text.trim().replace(MARK, ''))); } catch { return null; }
   if (!text.trim().startsWith(MARK) || !Array.isArray(given?.checkIns)) return null;
   const matching = (value, form) => (form.test(value ?? '') ? String(value) : '');
+  const size = (value, least, most) => (value >= least && value <= most ? String(Math.round(Number(value) * 10) / 10) : '');
   return {
     secret: matching(given.secret, /^\S{1,200}$/),
     about: {
@@ -31,6 +32,9 @@ export function unpack(text, day) {
       birthday: ageOn(given.birthday, day) == null ? '' : given.birthday,
       age: given.age >= 1 && given.age <= 110 ? String(Math.round(given.age)) : '',
       sex: ['male', 'female'].includes(given.sex) ? given.sex : '',
+      height: size(given.height, 120, 230),
+      weight: size(given.weight, 25, 300),
+      habit: Object.hasOwn(HABITS, given.habit) ? given.habit : '',
       adjust: given.adjust !== false,
     },
     checkIns: given.checkIns

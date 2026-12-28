@@ -3,7 +3,7 @@
 import { SIGNALS, addDays, agreement, analyze, combine, dayKey, dayOf, dayStart, heartMinutes, levelOf, mean, measuredAt, momentAt, normal, readDay, scoreOf, sitting, strainOf, swing, wakingDay } from '../../web/engine.mjs';
 import { AGE_DAYS, AGE_WEEKS, NEED, fitnessAge, fitnessTrend, learnMix, typicalFitness } from '../../web/personal.mjs';
 import { fake, fakeHealth } from './fake-health.mjs';
-import { LEFT, asDrink, hoursBefore, bedAndRise, drankBefore, effectOf, nextPlan, rhythm as bedtimes, weekBefore } from '../../web/habits.mjs';
+import { TYPICAL, asDrink, bodyWater, caffeineOf, hoursBefore, bedAndRise, drankBefore, effectOf, nextPlan, rhythm as bedtimes, weekBefore } from '../../web/habits.mjs';
 
 let failures = 0;
 const check = (ok, name) => { console.log(`${ok ? '✓' : '✗'} ${name}`); if (!ok) failures++; };
@@ -582,10 +582,22 @@ check(![...saved.values()].join().match(/hush|R1|A1/), 'Deleting everything remo
   check(both[0] === both[1], 'No part of a split night counts as sitting still in the evening');
   const days = made([-1, -1, -1]);
   const drink = (n, h, what, amount = 1) => ({ id: n * 100 + h, t: dayStart(day(n)) + h * H, what, amount });
+  const ref = caffeineOf({});
   const bedAt = 24 + bedAndRise(days[day(1)]).bed;
   const isLate = (...cups) => drankBefore(days, cups.map(([before, mg]) => drink(0, bedAt - before, 'caffeine', mg)), day(1)).caffeine.length > 0;
   check(!isLate([8.9, 107]) && isLate([8.7, 107]) && !isLate([13.3, 217.5]) && isLate([13.1, 217.5]), 'Caffeine counts as late from 8.8 hours before bed for 107 mg and from 13.2 for 217.5 mg, as studied');
-  check(!isLate([10, 100]) && isLate([10, 100], [10.5, 100]) && Math.abs(hoursBefore(107) - 8.8) < 0.01 && hoursBefore(25) === 0 && hoursBefore(50, LEFT) === Infinity && hoursBefore(100, 10) > hoursBefore(100), 'Several cups add up');
+  check(!isLate([10, 100]) && isLate([10, 100], [10.5, 100]) && hoursBefore(20, 0, ref) === 0 && hoursBefore(50, ref.limit, ref) === Infinity && hoursBefore(100, 10, ref) > hoursBefore(100, 0, ref), 'Several cups add up');
+  check(Math.abs(hoursBefore(107, 0, ref) - 8.8) < 0.02 && Math.abs(hoursBefore(217.5, 0, ref) - 13.2) < 0.02 && Math.abs(ref.half - 4.3) < 0.01, 'The typical body gives back both limits the studies measured, 8.8 h for 107 mg and 13.2 for 217.5');
+  // Watson 1980, worked out by hand: 2.447 − 0.09156 × 30 + 0.1074 × 175 + 0.3362 × 70
+  check(Math.abs(bodyWater(TYPICAL) - 42.03) < 0.01 && bodyWater({ ...TYPICAL, sex: 'female' }) < bodyWater(TYPICAL) && Math.abs(bodyWater({ ...TYPICAL, sex: '' }) - (bodyWater(TYPICAL) + bodyWater({ ...TYPICAL, sex: 'female' })) / 2) < 1e-9, 'Body water follows height, weight, age and sex');
+  const half = (body) => caffeineOf(body).half;
+  // Seng 2009 measured 3.0 ± 0.7 h in smokers, Patwardhan 1980 a longer half-life on the pill.
+  check(Math.abs(half({ ...TYPICAL, habit: 'smoke' }) - 3.0) < 0.7 && half({ ...TYPICAL, habit: 'pill' }) > ref.half * 1.3 && half({ ...TYPICAL, weight: 110, height: 175 }) < ref.half && half({ ...TYPICAL, weight: 50, height: 175 }) > ref.half, 'Smoking, hormones and a bigger body each move the speed the way the studies found');
+  check(!caffeineOf({ age: 20, sex: 'male', height: 175 }).own && !caffeineOf({ age: 20, height: 400, weight: 70 }).own && caffeineOf({ age: 20, height: 175, weight: 70 }).own
+    && [{}, { age: '', height: '', weight: '' }, { age: 'x', height: null, weight: 0 }, { height: 999, weight: 999, age: 999 }].every((odd) => Math.abs(caffeineOf(odd).half - ref.half) < 1e-9), 'Without a height and weight, or with an impossible one, the typical adult is used');
+  const sizes = [[18, 150, 45], [18, 195, 110], [75, 150, 45], [75, 195, 110], [40, 170, 70]].flatMap(([age, height, weight]) => ['male', 'female'].map((sex) => half({ age, sex, height, weight })));
+  check(Math.min(...sizes) > 3 && Math.max(...sizes) < 5.5, `Body size alone moves the half-life only a little: ${Math.min(...sizes).toFixed(1)} to ${Math.max(...sizes).toFixed(1)} h`);
+  check(caffeineOf({ age: 20, sex: 'male', height: 175, weight: 65 }).limit < ref.limit && caffeineOf({ age: 20, sex: 'male', height: 195, weight: 110 }).limit > ref.limit, 'A bigger body may hold more caffeine at bedtime, since it is spread wider');
   check(drankBefore(days, [drink(0, 21, 'alcohol', 2), drink(1, 21, 'alcohol')], day(1)).alcohol.length === 1, 'Alcohol belongs to the night after it');
   check(JSON.stringify([asDrink({ id: 1, t: 2, what: 'strong' }), asDrink({ id: 1, t: 2, what: 'coffee' }), asDrink({ id: 1, t: 2, what: 'alcohol' })].map((d) => [d.what, d.amount])) === '[["caffeine",200],["caffeine",100],["alcohol",1]]' && asDrink({ id: 1, t: 2, what: 'x' }) === null, 'Drinks logged before there were amounts stay');
   const late = { [day(0)]: night(0, -1, 7), [day(1)]: night(1, 2, 9) };

@@ -14,7 +14,7 @@ const app = document.getElementById('app');
 const today = () => wakingDay(Date.now());
 
 const load = () => {
-  const blank = { clientId: '', age: '', birthday: '', sex: '', adjust: true, days: {}, checkIns: [], drinks: [], plans: [], syncedAt: null, sentAt: null };
+  const blank = { clientId: '', age: '', birthday: '', sex: '', height: '', weight: '', habit: '', adjust: true, days: {}, checkIns: [], drinks: [], plans: [], syncedAt: null, sentAt: null };
   try {
     const known = { ...blank, ...JSON.parse(localStorage.getItem(STORE)) };
     return { ...known, drinks: known.drinks.map(asDrink).filter(Boolean) };
@@ -22,7 +22,7 @@ const load = () => {
 };
 const freshView = (picked = today()) => ({
   tab: 'today', picked, organ: null, part: null, metric: 'stress', range: 14, pick: null, week: null, cell: null,
-  weight: 'hrv', how: null, study: null, row: null, nights: null, more: null, sheet: false, log: 'feel', amounts: {}, saved: null, // saved: time of the check-in just made
+  weight: 'hrv', how: null, study: null, row: null, nights: null, more: null, caf: null, sheet: false, log: 'feel', amounts: {}, saved: null, // saved: time of the check-in just made
 });
 let data = load();
 let demo = false;
@@ -54,7 +54,7 @@ const maxHR = () => 208 - 0.7 * (Number(data.age) || 30);
 
 // MARK: Drawing the page
 
-const state = () => ({ data, results, tuned, standard, learned, demo, busy, note, ui });
+const state = () => ({ data, results, tuned, standard, learned, demo, busy, note, now: Date.now(), ui });
 let drawn = '';
 let drawnOn = today();
 const stored = () => snapshot() + localStorage.getItem(STORE);
@@ -362,9 +362,15 @@ const actions = {
 function takeAbout(form) {
   const read = (name) => document.getElementById(form + name).value;
   if (read('birthday') && ageOn(read('birthday'), today()) == null) { tell('That birthday can’t be right. Please check the year.'); return false; }
+  for (const [name, least, most] of [['height', 120, 230], ['weight', 25, 300]]) {
+    if (read(name) && !(Number(read(name)) >= least && Number(read(name)) <= most)) { tell(`Please enter a ${name} between ${least} and ${most}, or leave it empty.`); return false; }
+  }
   if (data.birthday && !read('birthday')) data.age = ''; // taken out again
   data.birthday = read('birthday');
   data.sex = read('sex');
+  data.height = read('height');
+  data.weight = read('weight');
+  data.habit = read('habit');
   compute();
   save();
   return true;
@@ -386,6 +392,7 @@ const picks = {
   bed(value) { ui.pick = value; }, // or on the bedtimes
   week(value) { ui.week = value; },
   cell(value) { const [day, hour] = value.split(','); ui.cell = [day, Number(hour)]; },
+  caf(value) { ui.caf = Number(value); },
 };
 
 /** What a tap on data-<name> does. */

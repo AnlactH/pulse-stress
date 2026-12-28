@@ -60,27 +60,76 @@ export function asDrink({ id, t, what, amount }) {
 /** The amount offered: the one just chosen, or that of the last time. */
 export const amountFor = (what, drinks, chosen) => chosen?.[what] ?? drinks.filter((d) => d.what === what).sort((a, b) => b.t - a.t)[0]?.amount ?? DRINKS[what].usual;
 
+// MARK: How fast caffeine leaves one body
+
+/** The adult the studies describe. The app falls back to it for anything the user has not entered. */
+export const TYPICAL = { age: 30, sex: 'male', height: 175, weight: 70 };
+/** What else slows caffeine down, each as its share of the usual speed (Tantcheva-Poór 1999). */
+export const HABITS = { none: ['Nothing of these', 1], smoke: ['I smoke', 1.47], pill: ['Hormonal contraception', 0.72] };
+const LIMITS = { age: [12, 110], height: [120, 230], weight: [25, 300] };
+// Caffeine from coffee peaked after 42 min (Liguori 1997). This is the rate that peaks there.
+const KA = 5; // per hour
 // When does caffeine no longer shorten sleep? 107 mg from 8.8 hours before bed on, and 217.5 mg from 13.2
-// (Gardiner 2023). Both leave the same 26 mg at bedtime if half is gone every 4.3 hours, which is close to what
-// is known of caffeine. So this one limit serves for any amount, and for several cups together.
-const HALF = (13.2 - 8.8) / Math.log2(217.5 / 107); // hours
-export const LEFT = 107 * 0.5 ** (8.8 / HALF); // mg
+// (Gardiner 2023). Both leave the same amount at bedtime if half of it goes every 4.3 hours, which is what
+// studies measure. So this one limit serves for any amount, and for several cups together.
+const REF_HALF = (13.2 - 8.8) / Math.log2(217.5 / 107); // 4.3 hours
+/** The share of an amount that is still in the body after some hours: it is taken up, then broken down. */
+const share = (hours, half) => { const out = Math.LN2 / half; return hours <= 0 ? 0 : (KA / (KA - out)) * (Math.exp(-out * hours) - Math.exp(-KA * hours)); };
+const REF_LEFT = 107 * share(8.8, REF_HALF); // mg, what both limits leave in the typical body
+
+/** Litres of water in the body, which is where caffeine goes (Watson 1980). Without a sex, the middle of both. */
+export function bodyWater({ age, sex, height, weight }) {
+  const male = 2.447 - 0.09156 * age + 0.1074 * height + 0.3362 * weight;
+  const female = 0.1069 * height + 0.2466 * weight - 2.097;
+  return sex === 'male' ? male : sex === 'female' ? female : (male + female) / 2;
+}
+/** How fast a body breaks caffeine down, next to the typical adult's 1. */
+function clearance({ sex, height, weight, habit }) {
+  const bmi = (weight / (height / 100) ** 2) - TYPICAL.weight / (TYPICAL.height / 100) ** 2;
+  return (weight / TYPICAL.weight) * 0.99 ** bmi * (sex === 'female' ? 0.9 : 1) * (HABITS[habit]?.[1] ?? 1);
+}
+const REF_WATER = bodyWater(TYPICAL);
+const number = (v, [least, most]) => (v !== '' && v != null && Number(v) >= least && Number(v) <= most ? Number(v) : null);
+
+/**
+ * How one body handles caffeine. Only what the user entered is used; the rest is the typical adult.
+ * @returns {{half, limit, water, own}} hours until half of it is gone, mg at bedtime that still shortens
+ *   sleep, litres of body water, and whether a height and weight of their own went into it.
+ */
+export function caffeineOf(about = {}) {
+  const own = Object.keys(LIMITS).every((k) => number(about[k], LIMITS[k]) != null);
+  const body = { ...TYPICAL, ...Object.fromEntries(Object.entries(LIMITS).map(([k, range]) => [k, number(about[k], range) ?? TYPICAL[k]])) };
+  if (about.sex) body.sex = about.sex;
+  body.habit = about.habit;
+  const water = bodyWater(body);
+  return { half: Math.min(Math.max((REF_HALF * water) / REF_WATER / clearance(body), 2), 12), limit: (REF_LEFT * water) / REF_WATER, water, own };
+}
+
 /** What is left of some drinks at a later time, in mg. */
-export const leftAt = (drinks, t) => drinks.filter((d) => d.what === 'caffeine' && d.t <= t).reduce((a, d) => a + d.amount * 0.5 ** ((t - d.t) / HOUR / HALF), 0);
+export const leftAt = (drinks, t, self) => drinks.filter((d) => d.what === 'caffeine' && d.t <= t).reduce((a, d) => a + d.amount * share((t - d.t) / HOUR, self.half), 0);
 /** How many hours before bed an amount has to be drunk, with `there` mg left of others by then. Infinity if those are too much already. */
-export const hoursBefore = (amount, there = 0) => (there >= LEFT ? Infinity : Math.max(0, HALF * Math.log2(amount / (LEFT - there))));
+export function hoursBefore(amount, there, self) {
+  if (there >= self.limit) return Infinity;
+  const over = (h) => amount * share(h, self.half) > self.limit - there;
+  if (!over(peakAt(self.half))) return 0;
+  let [low, high] = [peakAt(self.half), 48];
+  for (let i = 0; i < 40; i++) { const mid = (low + high) / 2; if (over(mid)) low = mid; else high = mid; }
+  return high;
+}
+const peakAt = (half) => Math.log(KA / (Math.LN2 / half)) / (KA - Math.LN2 / half);
 
 export const WITH = 5; // nights after a drink
 export const WITHOUT = 10; // and others that a comparison needs
 
 /** What was logged on the day before a night: all alcohol, and caffeine that was too close to bed. */
-export function drankBefore(days, drinks, key) {
+export function drankBefore(days, drinks, key, about) {
+  const self = caffeineOf(about);
   const bed = mainSleep(days[key])?.start;
   const noon = dayStart(key) - 12 * HOUR; // a waking day never starts or ends further away than this
   const all = drinks.filter((d) => Math.abs(d.t - noon) < 24 * HOUR && dayOf(d.t, days) === addDays(key, -1) && !(d.t >= bed));
   return {
     alcohol: all.filter((d) => d.what === 'alcohol'),
-    caffeine: leftAt(all, bed) > LEFT ? all.filter((d) => d.what === 'caffeine') : [],
+    caffeine: leftAt(all, bed, self) > self.limit ? all.filter((d) => d.what === 'caffeine') : [],
   };
 }
 
@@ -117,13 +166,13 @@ const SURE = 2.81; // a difference that chance alone makes once in 200 compariso
  * weeks don't get mixed in, and with the weekday, the bedtime and the exercise held the same.
  * @returns {{kind, after, other, amount, parts: {signal, by, clear}[]} | null} `by` in ms, bpm and hours, `amount` on average
  */
-export function effectOf(kind, days, results, drinks) {
+export function effectOf(kind, days, results, drinks, about) {
   const first = drinks.filter((d) => d.what === kind).map((d) => dayOf(d.t, days)).sort()[0];
   if (!first) return null;
   const nights = Object.keys(results).filter((k) => k > first && results[k].night.components.length).map((k) => ({ k, bed: bedAndRise(days[k])?.bed })).filter((n) => n.bed != null).map(({ k, bed }) => {
     const count = Math.round((dayStart(k) - dayStart(first)) / (24 * HOUR));
     const load = (days[addDays(k, -1)]?.sport ?? []).reduce((a, x) => a + (x.load ?? 0), 0) / 100;
-    const amount = drankBefore(days, drinks, k)[kind].reduce((a, d) => a + d.amount, 0);
+    const amount = drankBefore(days, drinks, k, about)[kind].reduce((a, d) => a + d.amount, 0);
     return { parts: results[k].night.components, after: amount > 0, amount, bed, load, week: Math.floor((count - 1) / 7), weekday: new Date(dayStart(k)).getDay() };
   });
   const after = nights.filter((n) => n.after).length;

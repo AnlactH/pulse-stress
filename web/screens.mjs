@@ -3,7 +3,7 @@
 import { FULL_DAY, HOUR, SIGNALS, addDays, agreement, dayKey, dayOf, dayStart, debtNights, debtOf, levelOf, mainSleep, mean, measuredAt, nightReading, nightValue, OWN, ownShare, sd, sleepDebts, sleepNeed, sleepRange, swingOfSum, wakingDay } from './engine.mjs';
 import { awaitingCode, redirectURI, secret, staysSignedIn } from './health.mjs';
 import { AGE_DAYS, AGE_SETTLED, AGE_WEEKS, NEED, YOUNGEST, ageOn, enoughSteps, fitnessAge, fitnessTrend } from './personal.mjs';
-import { DRINKS, FEWEST, LEFT, ON_TIME, PLANS, WEEK, WITH, WITHOUT, amountFor, amountOf, drankBefore, effectOf, hoursBefore, leftAt, nextPlan, rhythm, weekBefore } from './habits.mjs';
+import { DRINKS, FEWEST, HABITS, ON_TIME, PLANS, TYPICAL, WEEK, WITH, WITHOUT, amountFor, amountOf, bodyWater, caffeineOf, drankBefore, effectOf, hoursBefore, leftAt, nextPlan, rhythm, weekBefore } from './habits.mjs';
 import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, tip, tipWidth } from './draw.mjs';
 
 export const FIRST = 6; // the day is shown from this hour to midnight, or later on a late night
@@ -101,11 +101,11 @@ function reason(day) {
 }
 
 /** Signs of an illness. Alcohol raises the same readings, so after a logged drink they say nothing. */
-const sickOn = (s, key) => Boolean(s.results[key]?.night.sick) && !drankBefore(s.data.days, s.data.drinks, key).alcohol.length;
+const sickOn = (s, key) => Boolean(s.results[key]?.night.sick) && !drankBefore(s.data.days, s.data.drinks, key, s.data).alcohol.length;
 
 /** What was logged the day before and can explain the readings that were worse. */
 function because(s, key, signals) {
-  const { alcohol, caffeine } = drankBefore(s.data.days, s.data.drinks, key);
+  const { alcohol, caffeine } = drankBefore(s.data.days, s.data.drinks, key, s.data);
   if (alcohol.length) return 'You logged alcohol before it, which can do this.';
   const cup = caffeine.at(-1);
   return cup && signals.includes('sleep') ? `You logged caffeine ${((mainSleep(s.data.days[key]).start - cup.t) / HOUR).toFixed(1)} h before bed, which can shorten sleep.` : '';
@@ -363,7 +363,7 @@ function todayScreen(s) {
   const loading = s.busy && !s.data.syncedAt;
   const title = loading ? 'Loading your Fitbit data' : sickOn(s, key) ? `You may ${key === today() ? 'be' : 'have been'} getting sick` : day?.score != null ? `Stress ${key === today() ? 'is' : 'was'} ${VERDICT[levelOf(day.score)]}` : day?.daytime.status === 'calibrating' && key === today() ? 'Learning your normal' : 'No score yet';
   return `<div class="top">${status}<span class="buttons">${syncButton(s)}${round('data-go="-1"', 'left', 'Previous day', key <= oldest)}${round('data-go="1"', 'right', 'Next day', key >= today())}</span></div>
-    ${heading(title, loading ? 'The first time takes about a minute. Please keep this page open.' : summary(s, key))}${s.demo ? '' : finish()}${loading ? '' : scoreCard(s)}${dayChart(s)}${seated(s)}${lastNight(s)}${sleepDebt(s)}${bedtime(s)}${ahead(s)}`;
+    ${heading(title, loading ? 'The first time takes about a minute. Please keep this page open.' : summary(s, key))}${s.demo ? '' : finish()}${loading ? '' : scoreCard(s)}${dayChart(s)}${caffeineCard(s)}${seated(s)}${lastNight(s)}${sleepDebt(s)}${bedtime(s)}${ahead(s)}`;
 }
 
 // MARK: Trends
@@ -468,7 +468,7 @@ function bedtimes(s) {
 const EFFECTS = { hrv: ['HRV', 0, ' ms', -1], rhr: ['Resting pulse', 0, ' bpm', 1], sleep: ['Sleep', 1, ' h', -1] };
 /** What alcohol and late caffeine do to the user's own nights. */
 function drinks(s) {
-  const found = ['alcohol', 'caffeine'].map((kind) => effectOf(kind, s.data.days, s.results, s.data.drinks)).filter(Boolean)
+  const found = ['alcohol', 'caffeine'].map((kind) => effectOf(kind, s.data.days, s.results, s.data.drinks, s.data)).filter(Boolean)
     .map((e) => [e.kind === 'caffeine' ? 'After late caffeine' : e.after ? `After ${amountOf('alcohol', Math.max(Math.round(e.amount), 1))}${e.after > 1 ? ' on average' : ''}` : 'After alcohol', e]);
   if (!found.length) return '';
   const rows = found.map(([name, { after, other, parts }]) => `<div class="effect"><div class="line"><span>${name}</span><span class="soft">${plural(after, 'night')}, ${other} without</span></div>${parts.length ? `<div class="effects">${parts.map(({ signal, by, clear }) => {
@@ -530,6 +530,68 @@ function trendsScreen(s) {
     ${dayByDay(s)}${debtByDay(s)}${bedtimes(s)}${hours(s)}${drinks(s)}`;
 }
 
+// MARK: Caffeine in the body
+
+const CAF = { from: 6, step: 0.5, columns: 48, rows: 13 }; // half hours, from 6 AM to 6 AM
+/** When the user next goes to bed, going by their usual time. */
+export const nextBed = (usual, from) => { const at = dayStart(today()) + usual.bed * HOUR; return at > from ? at : at + 24 * HOUR; };
+/** The first moment from `from` on when little enough is left for sleep. */
+function lowEnough(cups, self, from) {
+  for (let t = from; t < from + 36 * HOUR; t += 5 * 60_000) if (leftAt(cups, t, self) <= self.limit) return t;
+  return null;
+}
+
+/** How much caffeine is still in the body now, how fast it falls, and what is left at bedtime. */
+function caffeineCard(s) {
+  const now = s.now ?? Date.now();
+  if (s.ui.picked !== today()) return '';
+  const self = caffeineOf(s.data);
+  const cups = s.data.drinks.filter((d) => d.what === 'caffeine' && d.t > now - 48 * HOUR);
+  const mg = leftAt(cups, now, self);
+  if (mg < 1) return '';
+  // From 6 AM to 6 AM. Between 4 and 6 in the morning the new day has begun, so the window is still the old one.
+  const morning = dayStart(today()) + CAF.from * HOUR;
+  const begins = now < morning ? morning - 24 * HOUR : morning;
+  const at = (i) => begins + i * CAF.step * HOUR;
+  const line = Array.from({ length: CAF.columns }, (_, i) => leftAt(cups, at(i), self));
+  const top = Math.max(60, ...line);
+  const pitch = 306 / CAF.columns;
+  const ground = (CAF.rows - 0.5) * pitch;
+  const foot = f1(ground + pitch + 20);
+  const [past, soon, empty] = [[], [], []];
+  line.forEach((v, i) => {
+    const x = (i + 0.5) * pitch;
+    const high = v < 1 ? 0 : clamp(Math.round((v / top) * CAF.rows), 1, CAF.rows);
+    if (!high) { empty.push([x, ground]); return; }
+    for (let r = 0; r < high; r++) (at(i) <= now ? past : soon).push([x, ground - r * pitch]);
+  });
+  const y = (v) => f1(ground + pitch / 2 - (v / top) * CAF.rows * pitch);
+  const x = (t) => f1(clamp(((t - begins) / HOUR / CAF.step) * pitch, 0, 306));
+  const picked = s.ui.caf == null ? null : clamp(Math.round(s.ui.caf), 0, CAF.columns - 1);
+  const usual = rhythm(s.data.days, today());
+  const bed = usual && nextBed(usual, now);
+  const marks = [[6, 'start'], [12, 'middle'], [18, 'middle'], [30, 'end']]
+    .map(([h, anchor]) => `<text x="${x(begins + (h - CAF.from) * HOUR)}" y="${foot}" text-anchor="${anchor}">${hour(h % 24)}</text>`).join('');
+  const hits = line.map((v, i) => `<rect class="hit" data-caf="${i}" x="${f1(i * pitch)}" y="0" width="${f1(pitch)}" height="${f1(ground + pitch)}"/>`).join('');
+  const drop = mg - leftAt(cups, now + HOUR, self);
+  const rate = leftAt(cups, now + 3 * 60_000, self) > mg ? 'Still going up' : `Falling ${Math.max(1, Math.round(drop))} mg an hour`;
+  const clear = bed && leftAt(cups, bed, self) > self.limit && lowEnough(cups, self, now);
+  const spoken = `${Math.round(mg)} mg now, ${rate.toLowerCase()}`;
+  return card('cup', 'Caffeine in you', `<span class="soft">Half gone every ${self.half.toFixed(1)} h</span>`,
+    `<div class="line"><span class="mid">${Math.round(mg)}<small class="soft-ink"> mg</small></span><span class="soft">${rate}</span></div>
+    <div class="slider" data-slide="caf"><svg viewBox="0 0 306 ${foot}" role="img" aria-label="${spoken}">
+      ${picked == null ? '' : `<rect x="${f1(picked * pitch - pitch)}" y="0" width="${f1(pitch * 3)}" height="${f1(ground + pitch)}" rx="6" fill="#fff" fill-opacity=".12"/>`}
+      ${dots(empty, 'var(--dim)', pitch * 0.4, 0.7)}${dots(soon, 'var(--usual)', pitch * 0.62, 0.45)}${dots(past, 'var(--pick)', pitch * 0.62, 1)}
+      <line x1="0" x2="306" y1="${y(self.limit)}" y2="${y(self.limit)}" stroke="#fff" stroke-opacity=".5" stroke-dasharray="2 4"/>
+      ${bed && bed < at(CAF.columns) ? `<line x1="${x(bed)}" x2="${x(bed)}" y1="0" y2="${f1(ground + pitch)}" stroke="#fff" stroke-opacity=".5" stroke-dasharray="3 3"/>` : ''}
+      ${cups.filter((d) => d.t >= begins).map((d) => `<circle cx="${x(d.t)}" cy="${f1(ground + pitch * 0.9)}" r="3" fill="var(--pick)"/>`).join('')}
+      ${marks}${hits}</svg></div>
+    <div class="line soft"><span aria-live="polite">${picked == null ? 'Slide across to see any time' : `${clock(at(picked))}: about ${Math.round(line[picked])} mg`}</span><span class="key"><svg width="18" height="2" viewBox="0 0 18 2" aria-hidden="true"><line x2="18" y1="1" y2="1" stroke="#fff" stroke-opacity=".7" stroke-dasharray="2 4"/></svg>Fine for sleep</span></div>
+    ${!bed ? `<p class="soft">Over about ${Math.round(self.limit)} mg at bedtime shortens sleep. After ${FEWEST} nights this also says how much will be left at yours.</p>`
+      : `<div class="line"><span>At your usual bedtime, ${about(usual.bed)}</span><span class="value" style="color: var(--${leftAt(cups, bed, self) > self.limit ? 'raised' : 'low'})">${Math.round(leftAt(cups, bed, self))}<small class="soft-ink"> mg</small></span></div>
+      <p class="soft">${clear ? `Over about ${Math.round(self.limit)} mg shortens sleep. You are under that from ${clock(clear)}.` : `That is under the ${Math.round(self.limit)} mg that shortens sleep.`}</p>`}`);
+}
+
 // MARK: Fitness age
 
 const AGE_ROW = 77;
@@ -544,6 +606,9 @@ const none = (v) => Math.abs(v) < 0.05;
 const yearsColor = (v) => (none(v) ? 'var(--usual)' : v < 0 ? 'var(--low)' : 'var(--raised)');
 const yearsText = (v) => (none(v) ? 'No change' : `${Math.abs(v).toFixed(1)} years ${v < 0 ? 'younger' : 'older'}`);
 
+const sizeField = (s, form, name, title, least, most) => `<label>${title}<input id="${form}${name}" type="number" inputmode="decimal" min="${least}" max="${most}" step="0.1" placeholder="Optional" value="${esc(s.data[name] ?? '')}"></label>`;
+const habitField = (s, id) => `<label>Anything that slows caffeine down<select id="${id}">${Object.entries(HABITS)
+  .map(([v, [name]]) => `<option value="${v}"${v === (s.data.habit || 'none') ? ' selected' : ''}>${name}</option>`).join('')}</select></label>`;
 const sexField = (s, id) => `<label>Sex (typical values differ)<select id="${id}">${[['', 'Rather not say'], ['female', 'Female'], ['male', 'Male']]
   .map(([v, name]) => `<option value="${v}"${v === s.data.sex ? ' selected' : ''}>${name}</option>`).join('')}</select></label>`;
 
@@ -719,6 +784,7 @@ function how(s) {
   const far = (z) => z.toFixed(2).replace('-', '−');
   const right = (v) => v ?? '–';
   const nightNames = { hrv: 'HRV', rhr: 'resting pulse', sleep: 'sleep', resp: 'breathing', temp: 'skin' };
+  const self = caffeineOf(s.data);
   const { status, have, before: was, after } = s.learned;
   const r = fitnessAge(s.data.days, s.data);
   const lastNight = Object.keys(sleepDebts(s.data.days, s.data.age)).at(-1);
@@ -744,7 +810,11 @@ function how(s) {
     ['sick', 'Illness sign', key && day.night.sick ? 'Yes' : 'None', 'skin, breathing and resting pulse:<br>each at least 1 usual swing up', 'Illness tends to raise all three, stress mostly the pulse. On ordinary nights this happens once in 60 at most. Alcohol or a hot room can do it too, and a mild cold may not show. It is no diagnosis.'],
     ['debt', 'Sleep debt', debt == null ? '–' : inHours(debt), `debt = nights × ${neat(sleepNeed(s.data.age))} − sleep${debt > 0 ? `<br>${counted.length} × ${exact(sleepNeed(s.data.age))} − ${exact(counted.reduce((a, n) => a + n.slept, 0))} = ${exact(debt)}` : ''}`, `Experts recommend ${low} to ${high} h ${hasAge(s) ? `at ${esc(s.data.age)}` : 'for adults'}. The middle counts as what you need. Your last 14 nights count, and the debt never goes below 0. It does not change your stress score. Your band counts only the time asleep, which people overestimate by about 0.8 h, so a few hours of debt are common. The band’s own errors can move it by about 3 h.`],
     ['bedtime', 'Bedtime', beds ? `${beds.onTime} of ${beds.nights.length}` : '–', `usual = middle of your last 30 bedtimes<br>on time = within ${ON_TIME} min of it`, `It needs ${FEWEST} nights. In students with a Fitbit, the pulse was slightly higher in nights that began at least half an hour late, and into the next day. It does not change your stress score.`],
-    ['drinks', 'Drinks', plural(s.data.drinks.length, 'log'), 'effect = nights after it − your other nights', `Nights are compared within the same week, with weekday, bedtime and exercise held the same. For sleep, going to bed later counts as part of the effect. Caffeine counts as late if more than ${Math.round(LEFT)} mg of it is left at bedtime, with half gone every 4.3 h. That fits both limits from a review of 24 studies, 8.8 h for a coffee and 13.2 h for a pre-workout. The rule for other amounts is worked out from these two. A number needs ${WITH} nights after a drink, ${WITHOUT} without, and a difference that chance alone rarely makes. Of invented people whose drinks did nothing, about 1 in 25 saw one at some point in 11 weeks. It counts from your first log, so a drink you don’t log makes the effect look smaller. It does not change your stress score. After logged alcohol, there is no illness sign.`],
+    ['drinks', 'Drinks', plural(s.data.drinks.length, 'log'), 'effect = nights after it − your other nights', `Nights are compared within the same week, with weekday, bedtime and exercise held the same. For sleep, going to bed later counts as part of the effect. Caffeine counts as late if more than ${Math.round(self.limit)} mg of it is left at bedtime, see Caffeine below. A number needs ${WITH} nights after a drink, ${WITHOUT} without, and a difference that chance alone rarely makes. Of invented people whose drinks did nothing, about 1 in 25 saw one at some point in 11 weeks. It counts from your first log, so a drink you don’t log makes the effect look smaller. It does not change your stress score. After logged alcohol, there is no illness sign.`],
+    ['caffeine', 'Caffeine', `Half gone in ${self.half.toFixed(1)} h`,
+      `your body water = ${self.water.toFixed(1)} L, from height, weight, age and sex<br>half gone every = 4.3 h × (your water ÷ ${bodyWater(TYPICAL).toFixed(1)} L) ÷ (how fast you break it down ÷ typical)`,
+      `Caffeine spreads through the water in your body, so a bigger body holds the same cup more thinly. The liver breaks it down at a rate that follows weight, build and sex, measured in 786 adults. The 4.3 h for a typical adult is what the two sleep limits of the review above agree on, and ${Math.round(self.limit)} mg is what both leave at bedtime${self.own ? ', here scaled to your own body water' : ''}. A coffee peaks after about 45 min.
+      ${self.own ? 'Your height and weight are in this.' : 'Add your height and weight in Settings to fit this to you.'} Body size alone only moves it between about 3.5 and 5 h. Smoking makes it about a third faster and hormonal contraception about 40% slower. Even so, of two people of the same size one may clear it in 2 h and the other in 9, and no wristband can tell which you are. Treat the numbers as a rough guide.`],
     ['plan', 'Big day', next ? PLANS[next.kind] : 'None', 'bedtime = getting up − goal ÷ share of the time in bed asleep', `The goal is ${neat(sleepNeed(s.data.age))} a night, and for a match ${high} h, the most that is recommended ${hasAge(s) ? 'at your age' : 'for adults'}. The ${WEEK} nights before count, naps included. How much this helps is uncertain: the tennis study had 12 players and no comparison group, and there is none on interviews.`],
     ['tuning', 'Tuning', status === 'learning' ? `${have.checkIns} of ${NEED.checkIns}` : tuned ? 'On' : 'Off', 'new weight = standard + what check-ins show',
       `Readings that follow how you feel count more (Bayesian ridge regression). It needs ${NEED.checkIns} check-ins over ${NEED.days} days, and is only used if it beats the standard on days it has not seen.${status === 'personal' ? ` Of two moments, it picked the more stressful one ${percent(after)} of the time, the standard ${percent(was)}.` : ''}`],
@@ -754,7 +824,7 @@ function how(s) {
 }
 
 /** The topics in RESEARCH that a formula rests on. The others are a choice of this app. */
-const BASED_ON = { yours: ['swing'], sport: ['sport'], night: ['stress', 'sick'], sick: ['sick'], debt: ['debt'], bedtime: ['bedtime'], drinks: ['drinks'], plan: ['plan', 'debt'], age: ['years', 'fitness', 'pulse', 'steps', 'sleep'] };
+const BASED_ON = { yours: ['swing'], sport: ['sport'], night: ['stress', 'sick'], sick: ['sick'], debt: ['debt'], bedtime: ['bedtime'], drinks: ['drinks'], caffeine: ['caffeine'], plan: ['plan', 'debt'], age: ['years', 'fitness', 'pulse', 'steps', 'sleep'] };
 const studyLink = (name, number) => `<a href="https://pubmed.ncbi.nlm.nih.gov/${number}/" target="_blank" rel="noopener">${name}</a>`;
 function sources(id) {
   const names = new Map((BASED_ON[id] ?? []).flatMap((topic) => RESEARCH.find(([key]) => key === topic)[2]).map(([name, number]) => [number, name.split(',')[0]]));
@@ -797,6 +867,12 @@ const RESEARCH = [
     ['Gardiner 2025b, Sleep Medicine Reviews', 39631226, '27 studies. About two drinks already disturbed dream sleep, and more did so more. What alcohol does to the hours of sleep stayed unclear.'],
     ['Pietilä 2018, JMIR Mental Health', 29549064, '4,098 employees. Recovery in the first 3 hours of sleep, worked out from HRV, was 9 points lower after a little alcohol, 24 after a moderate amount and 39 after a lot. It was stronger in young people.', 'authors work for Firstbeat and Nokia'],
     ['Altini 2021, Sensors', 34883936, 'A lot of alcohol raised the resting pulse and lowered HRV about as much as being sick.', 'the author makes an HRV app']]],
+  ['caffeine', 'How fast caffeine leaves you', [
+    ['Watson 1980, The American Journal of Clinical Nutrition', 6986753, '723 adults. How much water a body holds, from height, weight, age and sex, fitted to measurements. Caffeine spreads through that water.'],
+    ['Tantcheva-Poór 1999, Pharmacogenetics', 10376760, 'Caffeine measured in the saliva of 786 healthy adults. How fast it is broken down follows body weight and build, is 10% lower in women, 28% lower on hormonal contraception and up to 72% higher in smokers. All of that together explained 37% of the differences between people: one person’s own speed is still 0.46 to 2.2 times the estimate.'],
+    ['Liguori 1997, Pharmacology, Biochemistry and Behavior', 9329065, '13 people. Caffeine from coffee peaked after 42 minutes, as it did from cola, and sooner than from a capsule.'],
+    ['Seng 2009, Journal of Clinical Pharmacy and Therapeutics', 19125908, '24 healthy men. Half the caffeine was gone after 4.3 hours in non-smokers and 3.0 hours in smokers.'],
+    ['Blanchard 1983, Journal of Pharmacokinetics and Biopharmaceutics', 6886969, 'Young and elderly men broke caffeine down at the same rate, so age itself changes little. Between people the half-life ran from 2.3 to 9.9 hours.']]],
   ['plan', 'Sleep before a big day', [
     ['Schwartz 2015, Physiology and Behavior', 26325012, '12 college tennis players aimed for 9 hours a night for a week, naps included. They slept 8.9 instead of 7.1 hours, and 42% instead of 36% of their serves were in. Few players and no comparison group, so practice could be part of it.'],
     ['Okano 2019, npj Science of Learning', 31583118, '88 students with a wearable. Longer, better and more regular sleep in the weeks before a test went with better grades. The single night before made no difference.'],
@@ -835,13 +911,13 @@ function settings(s) {
     ['google', 'Google Health', stays ? 'Connected' : 'Sign in every hour', `${stays ? '<p class="soft">Signed in. This page renews it by itself.</p>'
       : `<p>Google asks you to sign in again every hour. Add your client secret once and this page renews the sign-in by itself.</p>${secretField()}<button class="main" data-do="stay">Stay signed in</button><p class="soft">${secretHelp}</p>`}
       ${clientField(s)}<button data-do="saveClient">Save client ID</button>`],
-    ['about', 'Age and sex', s.data.age ? esc(s.data.age) : 'Not set', `${birthdayField(s, '')}${sexField(s, 'sex')}<button class="main" data-do="saveAbout">Save</button>
-      <p class="soft">Used to tell exercise from stress, and for your sleep debt and fitness age. ${s.demo ? 'Here it only changes the sample.' : 'It stays on this phone.'}</p>`],
+    ['about', 'About you', s.data.age ? esc(s.data.age) : 'Not set', `${birthdayField(s, '')}${sexField(s, 'sex')}${sizeField(s, '', 'height', 'Height in cm', 120, 230)}${sizeField(s, '', 'weight', 'Weight in kg', 25, 300)}${habitField(s, 'habit')}<button class="main" data-do="saveAbout">Save</button>
+      <p class="soft">Age and sex tell exercise from stress and give your sleep debt and fitness age. Height and weight are only used for caffeine, and are not needed. ${s.demo ? 'Here it only changes the sample.' : 'It stays on this phone.'}</p>`],
     ['widget', 'Widget', s.data.sentAt ? `Sent ${date(dayKey(s.data.sentAt), { month: 'short', day: 'numeric' })}` : '', `${s.learned.mix || s.data.sentAt ? `<p class="soft">The widget keeps the formula you last sent.</p><a class="button main" data-sent href="scriptable:///run/Stress%20Widget?mix=${encodeURIComponent(mix)}">Send my formula to the widget</a>` : ''}
       <a class="button" href="widget.html">Set up the Home Screen widget</a>${stays ? '<button data-do="copySecret">Copy client secret for the widget</button>' : ''}`],
     ['alerts', 'Alerts and reminders', 'In the widget', `<p class="soft">The widget checks your stress by itself, without any open app. It can alert you when stress stays unusually high or you may be getting sick, and show your score at set times.</p><a class="button main" href="scriptable:///run/Stress%20Widget?alerts=1">Set up in Scriptable</a>`],
     ['data', 'Your data', 'On this phone', `<p class="soft">Your readings go straight from Google to this phone and stay here.</p><button data-do="copyData">Copy my data for a new icon</button>
-      <p class="soft">Copies your check-ins, age, sex, Google client ID and secret. Paste it only into the new Stress app.</p><button data-do="wipe">Delete everything on this phone</button>`],
+      <p class="soft">Copies your check-ins, what you entered about yourself, your Google client ID and secret. Paste it only into the new Stress app.</p><button data-do="wipe">Delete everything on this phone</button>`],
   ].filter(([id]) => !s.demo || id === 'about'))); // the other rows are about the real data
 }
 
@@ -891,9 +967,10 @@ function drinkLog(s) {
     const turn = (way, sign, word, off) => `<button class="round" data-amount="${what},${way}" aria-label="${word}, ${d.name}"${off ? ' disabled' : ''}>${icon(sign)}</button>`;
     return `<div class="pour"><span>${d.name}</span><div class="line">${turn(-1, 'minus', 'Less', amount <= d.least)}<span class="much" aria-live="polite">${amountOf(what, amount)}</span>${turn(1, 'plus', 'More', amount >= d.most)}</div><button data-drink="${what}" aria-label="Add ${amountOf(what, amount)}, ${d.name}">Add</button></div>`;
   });
+  const self = caffeineOf(s.data);
   const cup = amountFor('caffeine', s.data.drinks, s.ui.amounts);
-  const bed = usual && dayStart(addDays(today(), 1)) + usual.bed * HOUR;
-  const before = usual && hoursBefore(cup, leftAt(recent, bed));
+  const bed = usual && nextBed(usual, Date.now());
+  const before = usual && hoursBefore(cup, leftAt(recent, bed, self), self);
   const guide = 'Tea has about 50 mg and a coffee 100. One drink is about a 12 oz bottle of beer.';
   const advice = !usual ? guide
     : `${guide} ${before === Infinity ? `What you logged can still shorten your sleep at your usual bedtime, ${about(usual.bed)}.` : `For your usual bedtime, ${about(usual.bed)}, studies suggest ${recent.some((d) => d.what === 'caffeine') ? 'another ' : ''}${cup} mg by ${about(usual.bed - before)}.`}`;
@@ -918,7 +995,7 @@ const LOGS = { feel: ['Feeling', checkIn], drink: ['Drink', drinkLog], plan: ['B
 const sheet = (s) => `<div class="sheet" role="dialog" aria-label="Log something">${pill('log', 'What to log', Object.entries(LOGS).map(([id, [name]]) => [id, name, s.ui.log === id]))}${LOGS[s.ui.log][1](s)}</div>`;
 
 /** The charts to slide along, each with the card it is on. A finger that slides only draws that card again. */
-export const SLIDES = { day: scoreCard, pick: dayByDay, debt: debtByDay, bed: bedtimes, cell: hours, week: (s) => ageTrend(s, Number(s.data.age)) };
+export const SLIDES = { day: scoreCard, caf: caffeineCard, pick: dayByDay, debt: debtByDay, bed: bedtimes, cell: hours, week: (s) => ageTrend(s, Number(s.data.age)) };
 const SCREENS = { today: todayScreen, trends: trendsScreen, body: bodyScreen, score: scoreScreen };
 
 function dock(s) {
