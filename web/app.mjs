@@ -38,7 +38,11 @@ function compute() {
   data.age = String(ageOn(data.birthday, today()) ?? data.age); // one year older on every birthday
   const slept = sleepPerformance(data.days, data.age);
   standard = analyze(data.days, slept);
-  for (const c of data.checkIns) c.score = measuredAt(c.t, standard) ?? c.score ?? null;
+  for (const c of data.checkIns) {
+    // An earlier result only stays when its day is gone. Otherwise it was during exercise, for example.
+    const known = standard[dayOf(c.t, data.days)]?.daytime.windows.length;
+    c.score = measuredAt(c.t, standard) ?? (known ? null : c.score ?? null);
+  }
   learned = learnMix(data.checkIns, standard);
   tuned = learned.mix ? analyze(data.days, slept, learned.mix) : standard;
   results = data.adjust ? tuned : standard;
@@ -158,9 +162,13 @@ async function runSync() {
   busy = 'Starting…';
   note = null;
   render({ keep: true });
+  let shown = false;
   try {
-    const problems = await sync(data.days, maxHR(), (text) => {
+    const problems = await sync(data.days, maxHR(), (text, share) => {
       busy = text;
+      // Nights, steps and fitness are in, so show them. The pulse of each day can take half a minute more.
+      if (share && !shown) { shown = true; compute(); save(); render({ keep: true }); return; }
+      if (share) save(); // whoever leaves now keeps what is loaded
       const line = document.getElementById('progress');
       if (line) line.textContent = text;
     }, api);
@@ -376,11 +384,11 @@ function showCode(code) {
   });
 }
 
-/** Coming back to the app: take over what another window did, then update. */
-function resume() {
+/** Opening or coming back to the app: take over what another window did, then update. */
+function resume(opened) {
   if (demo || busy || document.visibilityState === 'hidden') return;
   if (stored() !== drawn || drawnOn !== today()) { data = load(); compute(); render({ keep: true }); }
-  if (staysSignedIn() && Date.now() - (data.syncedAt ?? 0) > 15 * 60_000) runSync();
+  if (staysSignedIn() && Date.now() - (data.syncedAt ?? 0) > (opened === true ? 1 : 5) * 60_000) runSync();
 }
 
 const given = takeAnswer();
@@ -391,7 +399,7 @@ if (forWidget) { /* already drawn */ }
 else if (answer === 'retry') signIn(data.clientId, false);
 else if (answer === 'ok') runSync();
 else if (answer?.handOver) showCode(answer.handOver);
-else { note = answer?.error ?? null; render(); resume(); }
+else { note = answer?.error ?? null; render(); resume(true); }
 if (!forWidget && !answer?.handOver) {
   document.addEventListener('visibilitychange', resume);
   addEventListener('pageshow', (event) => { if (event.persisted) resume(); });

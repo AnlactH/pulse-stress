@@ -23,7 +23,14 @@ All notable changes to this project are documented here. The format is based on
   - The normal also looks at the 60 nights or days before the latest ones, so stress that lasts for
     weeks does not disappear. Days are kept for 120 instead of 60 days.
   - A day goes from waking up to falling asleep, so check-ins after midnight count.
-  - After a workout, the time until the pulse has settled is left out, 30 minutes to 3 hours.
+  - Steps are Google's own total of each day, asked for again at every sync, so steps that arrive late
+    count too. The fitness age uses all 30 days of them (before: 20) and shows today's values, when it
+    was updated and a sync button. Opening the page syncs after 1 minute instead of 15.
+    New values show as soon as they are in, and leaving during a sync keeps them.
+  - Exercise is left out until the pulse has settled, for longer after a hard match than after a walk.
+    What Google did not log is found by pulse and movement. What exercise does to the pulse and HRV
+    of the night after is learned from the own nights and taken out. The widget now asks for
+    exercise at every check, so an alert no longer takes the time after a match for stress.
   - The weight of the day grows until 6 hours at rest have been measured.
   - Long high stretches are pointed out when they are rare for the person, about 1 day in 20.
 - **Alerts and reminders** from the widget, which looks at the score whenever iOS updates it. Alerts
@@ -45,7 +52,7 @@ All notable changes to this project are documented here. The format is based on
   instead of 7.6 h for everyone. That moves stress scores by a few points at most.
 - The web tracker asks for the birthday instead of the age, so the age stays right by itself. An age
   that was saved before still counts until then. Both stay on the phone.
-- **Research** on the score page of the web tracker: the 19 studies behind the formulas, what each
+- **Research** on the score page of the web tracker: the 21 studies behind the formulas, what each
   one found, and a link to it at PubMed.
 - The background of the web tracker follows the score of the open reading, from green when it is
   low to a soft red when it is high, without steps.

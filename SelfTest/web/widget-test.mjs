@@ -2,7 +2,7 @@
 // fake Google. Run: node SelfTest/web/widget-test.mjs [folder for HTML previews]
 import { readFileSync, writeFileSync } from 'node:fs';
 import { widgetSource } from '../../widget/build.mjs';
-import { fakeHealth } from './fake-health.mjs';
+import { fake, fakeHealth } from './fake-health.mjs';
 import { addDays, analyze, dayStart, wakingDay } from '../../web/engine.mjs';
 import { sync } from '../../web/sync.mjs';
 
@@ -255,6 +255,20 @@ check(!calls.some((c) => c.type === 'daily-vo2-max'), 'The widget does not ask f
   travel(at(22, 10));
   await run();
   check(posted.length === 0, 'No alerts after 22:00');
+
+  // Tennis from 15:00 to 16:40. The pulse comes down slowly, so this is when a false alert would come.
+  for (const logged of [true, false]) {
+    disk.set(store(), calm);
+    { const d = JSON.parse(calm); d.alerts = { on: true, times: [] }; d.nightsAt = at(8); d.cache = {}; disk.set(store(), JSON.stringify(d)); }
+    google.online = true;
+    fake.match = { ago: 0, from: 15, to: 16 + 2 / 3, logged };
+    let sent = 0;
+    for (const [h, m] of [[15, 50], [16, 45], [17, 30], [18, 30], [20, 45]]) { travel(at(h, m)); await run(); sent += posted.length; }
+    const { sport, rest } = file().days[day];
+    check(sent === 0 && sport.length === 1 && sport[0].name === (logged ? 'Tennis' : null) && rest.at(-1).start > at(17) && !calls.some((c) => c.type === 'sleep'), `No alert during and after a match that Google ${logged ? 'logged' : 'missed'}`);
+  }
+  fake.match = null;
+  google.online = false;
 
   // Illness: temperature, breathing and pulse all up.
   disk.set(store(), calm);

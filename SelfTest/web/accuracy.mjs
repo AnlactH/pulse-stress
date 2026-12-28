@@ -73,5 +73,26 @@ check(told > 0.92 && share(stressed, (v) => v >= 64.5) > 90, `A clearly stressfu
 const lasting = [1, 14, 35, 90].map((n) => mean(people(120, () => last(45 + n, (i) => (i >= 45 ? 1.5 : 0)).score)));
 check(lasting[0] > 80 && lasting[1] > 68 && lasting[2] > 62 && lasting[3] < 58, `Stress that lasts still shows after weeks: ${lasting.map(Math.round).join(', ')} on day 1, 14, 35 and 90`);
 
+// Exercise three times a week raises the pulse and lowers HRV in the night after, by `effect` swings.
+// How far is the score then from that of the same nights without exercise, and from the old way?
+const errors = (effect) => {
+  const off = { taken: [], left: [] };
+  for (let n = 0; n < 120; n++) {
+    const p = person();
+    const clean = Object.fromEntries(Array.from({ length: 45 }, (_, i) => [addDays(FIRST, i), { ...live(p, addDays(FIRST, i)), rest: [] }]));
+    const played = (i) => [1, 3, 5].includes(i % 7);
+    const strained = (known) => Object.fromEntries(Object.values(clean).map((d, i) => [d.date, {
+      ...d, hrv: d.hrv * Math.exp(-p.swing.hrv * effect * played(i - 1)), rhr: d.rhr + p.swing.rhr * effect * played(i - 1), sport: known && played(i) ? [{ start: 0, end: 1, until: 1, load: 100 }] : [],
+    }]));
+    const date = addDays(FIRST, 44); // the night after exercise
+    const [truth, taken, left] = [clean, strained(true), strained(false)].map((days) => analyze(days, sleepPerformance(days), null, date)[date].night.score);
+    off.taken.push(taken - truth);
+    off.left.push(left - truth);
+  }
+  return [mean(off.left), mean(off.taken)];
+};
+const [[, nothing], [before, after]] = [errors(0), errors(0.8)];
+check(Math.abs(nothing) < 2.5 && before > 6 && Math.abs(after) < before / 2, `A night after hard exercise scores ${after.toFixed(1)} points too high instead of ${before.toFixed(1)}, and ${nothing.toFixed(1)} if exercise does nothing to someone's nights`);
+
 console.log(failures ? `\n${failures} FAILED` : '\nACCURATE ENOUGH');
 process.exit(failures ? 1 : 0);

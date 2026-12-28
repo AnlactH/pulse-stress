@@ -1,7 +1,7 @@
 // Draws all screens with invented data and compares what they say with the formulas.
 // Run: node SelfTest/web/screens-test.mjs
 import { readFileSync } from 'node:fs';
-import { addDays, analyze, dayStart, levelOf, measuredAt, sleepBalance, sleepNeed, sleepPerformance, wakingDay } from '../../web/engine.mjs';
+import { addDays, analyze, dayKey, dayStart, levelOf, measuredAt, sleepBalance, sleepNeed, sleepPerformance, wakingDay } from '../../web/engine.mjs';
 import { fitnessTrend, learnMix } from '../../web/personal.mjs';
 
 let failures = 0;
@@ -140,7 +140,7 @@ check(['hrv', 'rhr', 'sleep'].every((metric) => felt({ tab: 'trends', metric }) 
   && felt({ organ: 'heart' }) === Math.max(of('hrv'), of('rhr')) && felt({ tab: 'trends', metric: 'hrv', pick: addDays(TODAY, -1) }) !== of('hrv') && felt({ tab: 'body' }) < 50 && mood(screen({ ...sample(), days: {} }, { organ: 'hrv' })) == null, 'The background follows the reading that is open');
 const topics = [...ownPage.matchAll(/data-study="(\w+)"/g)].map(([, study]) => shows(sample(), { tab: 'score', study }));
 const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">[A-Z][\w ]+ 20\d\d, /g)].map((m) => m[1]));
-check(papers.every((p) => p.length) && papers.length === 10 && new Set(papers.flat()).size === 19 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 19 studies behind the formulas');
+check(papers.every((p) => p.length) && papers.length === 11 && new Set(papers.flat()).size === 21 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 21 studies behind the formulas');
 check(plain(ownPage).indexOf('A guide, not a rule') > plain(ownPage).indexOf('Living with scores'), 'The note that the score is only a guide comes last');
 const whose = (nights) => {
   const d = sample();
@@ -158,6 +158,35 @@ const boxes = (html) => [...html.matchAll(/<rect x="([\d.]+)" y="0" width="([\d.
 const over = (html, marker) => boxes(html).some((b) => Math.abs((b.left + b.right) / 2 - b.title) < 0.11 && b.title === b.small && (Math.abs(b.title - marker) < 0.11 || (b.left === 0 && marker < b.title) || (Math.abs(b.right - 306) < 0.11 && marker > b.title)));
 const placed = [14, 30].flatMap((range) => ['stress', 'hrv', 'rhr', 'sleep'].flatMap((metric) => [0, 1, 6, range - 1].map((ago) => over(shows(sample(), { tab: 'trends', range, metric, pick: addDays(TODAY, -ago) }), 306 - ((ago + 0.5) * 306) / range))));
 check(placed.every(Boolean) && over(shows(sample(), { tab: 'body' }), 306 - 306 / 24), 'White labels sit over their marker, end flush with the chart, and have their text in the middle');
+{
+  // The sample plays tennis from 18:00 to 18:45 every third day.
+  const s = sample();
+  const picked = addDays(TODAY, -4);
+  const drawn = shows(s, { picked });
+  const told = [48, 50, 51].map((column) => pin(screen(s, { picked }), column).title);
+  const line = drawn.match(/Left out as exercise:<\/span>([^<]*)/)?.[1] ?? '';
+  check(/^ Tennis (6:00|18:00).* to (6:4\d|18:4\d).*\.$/.test(line) && told[0] === 'Tennis' && told[2] === 'Settling' && drawn.includes('height="87" rx="4"'), `The day chart shows exercise and names it (${line.trim()} ${told.join(', ')})`);
+  check(!shows(s, { picked: addDays(TODAY, -5) }).includes('Left out as exercise'), 'Days without exercise say nothing about it');
+  const odd = sample();
+  odd.days[picked].sport = [{ start: dayStart(picked) + 9 * 3_600_000, end: dayStart(picked) + 10 * 3_600_000, until: dayStart(picked) + 11 * 3_600_000, name: '<b>x', load: 50 }];
+  check(shows(odd, { picked }).includes("&#60;b") && !shows(odd, { picked }).includes("<b>x"), 'Names from Google can’t add code to the page');
+  check(shows(sample(), { tab: 'score', how: 'sport' }).includes('If Google missed it'), '“How it works” explains exercise');
+}
+{
+  // What came in today stands next to the usual of 30 days, with when it is from.
+  const s = sample();
+  const key = dayKey(Date.now());
+  Object.assign(s.days[key] ??= { date: key }, { steps: 4321, rhr: 57, until: Date.now() - 20 * 60_000 });
+  s.syncedAt = Date.now() - 60_000;
+  const real = (data, ui = {}, busy = null) => shows(data, { tab: 'body', ...ui }, { busy });
+  const text = real(s);
+  check(text.includes('Today 4,321') && text.includes('Today 57') && text.includes('Updated ') && text.includes('data-do="sync"'), 'The fitness age shows today’s values, when it was updated and a sync button');
+  check(!text.includes('Open Google Health'), 'A band that just sent its data needs nothing');
+  s.days[key].until = Date.now() - 3 * 3_600_000;
+  for (const d of Object.values(s.days)) if (d.date !== key) delete d.until;
+  check(real(s).includes('Open Google Health so it sends the rest'), 'When the band is behind, the page says what to do');
+  check(/data-do="sync"[^>]*disabled/.test(real(s, {}, 'Loading…')) && real(s, {}, 'Loading…').includes('id="progress"'), 'While it syncs, the page says so');
+}
 const spots = Array.from({ length: 72 }, (_, i) => pin(screen(sample()), i));
 check(spots.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > spots[i - 1].line && p.label >= spots[i - 1].label))), 'The marker on the day chart moves evenly and its label stays inside');
 

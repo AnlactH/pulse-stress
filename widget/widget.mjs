@@ -83,7 +83,7 @@ const api = {
 };
 
 /** Whether the last weeks were worked out by an earlier version of this script. */
-const outdated = () => Object.values(data.days).some((d) => d.final === true);
+const outdated = () => Object.values(data.days).some((d) => d.date > addDays(dayKey(Date.now()), -HEART_DAYS) && d.final && d.final !== RULES);
 
 const RECENT = 8; // days to look at. Finished ones are not loaded again
 /** @param everything reload all days, otherwise only what is new */

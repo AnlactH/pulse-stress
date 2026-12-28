@@ -1,15 +1,16 @@
 // Loads Fitbit data from the Google Health API. Shared by the web page and the
 // Scriptable widget, so it only uses what `api` provides.
 
-import { HOUR, addDays, dayKey, dayStart, mainSleep, mean, minuteMeans, restWindows, sitting, smoothed } from './engine.mjs';
+import { HOUR, addDays, dayKey, dayStart, loadOf, mainSleep, mean, minuteMeans, readDay, sitting, smoothed } from './engine.mjs';
 
 const API = 'https://health.googleapis.com/v4/users/me/dataTypes/';
 export const NIGHT_DAYS = 35;
 export const HEART_DAYS = 20;
 const FIRST_NIGHTS = 92; // as long as there is nothing older, as the score also looks at older nights
 const KEPT_DAYS = 120;
+const STEP_DAYS = 90; // the most that Google adds up in one request
 const WAITING = 8; // days. A band keeps its readings for about a week, so until then they can still arrive
-const RULES = 2; // goes up when quarter hours are worked out differently, so they are loaded again
+export const RULES = 3; // goes up when quarter hours are worked out differently, so they are loaded again
 
 // MARK: Requests
 
@@ -106,6 +107,15 @@ async function heartRate(api, from, to) {
   }
   return minuteMeans(await samples(api, 'heartRate', 'beatsPerMinute', from, to));
 }
+/**
+ * Google's own step total of each day, from all devices and without double counting, as [day, steps].
+ * It changes when a device sends its steps late, so all of them are asked for every time.
+ */
+async function stepTotals(api, today) {
+  const date = (key) => { const [year, month, day] = key.split('-').map(Number); return { date: { year, month, day } }; };
+  const json = await get(api, `${API}steps/dataPoints:dailyRollUp`, { range: { start: date(addDays(today, -(STEP_DAYS - 1))), end: date(addDays(today, 1)) }, windowSizeDays: 1, pageSize: STEP_DAYS });
+  return (json.rollupDataPoints ?? []).map((p) => [dateKey(p.civilStartTime?.date), number(p.steps?.countSum)]).filter(([k, v]) => k && v != null);
+}
 async function daily(api, payload, value, from, to) {
   const all = await points(api, payload, 'date', from, to);
   return all.map((p) => [dateKey(p.date), number(p[value])]).filter(([k, v]) => k && v != null);
@@ -122,6 +132,12 @@ export function parseSleep(p) {
   return { start, end, asleep, main: p.metadata?.mainSleep === true };
 }
 
+/** "Tennis", or null when Google doesn't say what it was. */
+function nameOf(p) {
+  const name = String(p.displayName || p.exerciseType || '').replaceAll('_', ' ').trim().slice(0, 40).toLowerCase();
+  return !name || ['other', 'workout', 'activity', 'exercise type unspecified'].includes(name) ? null : name[0].toUpperCase() + name.slice(1);
+}
+
 // MARK: Sync
 
 /**
@@ -129,8 +145,7 @@ export function parseSleep(p) {
  * every time. Heart rate is reduced to quarter hours and not kept.
  *
  * @param api {token, fetch, wait, pageSize?}
- * @param options.fitness also load what only the fitness age needs: cardio fitness, and
- *   step totals of days that were finished before step totals were kept
+ * @param options.fitness also load what only the fitness age needs: cardio fitness and step totals
  * @param options.cache minute values per day, {key: {heart, steps}}. With it only
  *   what is new since the last time is loaded.
  * @returns names of the signals that could not be loaded
@@ -164,8 +179,10 @@ export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS,
     await step('heart rate variability', async () => {
       const nights = {};
       for (const [t, v] of await samples(api, 'heartRateVariability', 'rootMeanSquareOfSuccessiveDifferencesMilliseconds', nightFrom, Date.now())) {
-        // Samples after 18:00 belong to the next morning.
-        (nights[dayKey(t + 6 * HOUR)] ??= []).push(v);
+        // Samples after 18:00 belong to the next morning. Naps don't count, as they often follow exercise.
+        const key = dayKey(t + 6 * HOUR);
+        const main = mainSleep(days[key]);
+        if (!main || (t >= main.start && t < main.end)) (nights[key] ??= []).push(v);
       }
       let rows = Object.entries(nights).map(([k, v]) => [k, mean(v)]);
       if (!rows.length) rows = await daily(api, 'dailyHeartRateVariability', 'averageHeartRateVariabilityMilliseconds', first, tomorrow);
@@ -184,16 +201,37 @@ export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS,
         }
       });
     }
-    await step('workouts', async () => {
-      const all = await points(api, 'exercise', 'interval.civil_start_time', `${first}T00:00:00`, `${tomorrow}T00:00:00`);
-      const byDay = {};
-      for (const p of all) {
-        const start = Date.parse(p.interval?.startTime);
-        const end = Date.parse(p.interval?.endTime);
-        if (end > start) (byDay[dayKey(start)] ??= []).push({ start, end });
-      }
-      for (const [key, list] of Object.entries(byDay)) { const d = day(key); if (d) d.workouts = list; }
-    });
+  }
+  // These are asked for every time, as an alert must not take a match for stress.
+  await step('workouts', async () => {
+    const from = nights ? first : addDays(today, -1);
+    const byDay = {};
+    for (const p of await points(api, 'exercise', 'interval.civil_start_time', `${from}T00:00:00`, `${tomorrow}T00:00:00`)) {
+      const start = Date.parse(p.interval?.startTime);
+      const end = Date.parse(p.interval?.endTime);
+      const bpm = number(p.metricsSummary?.averageHeartRateBeatsPerMinute);
+      const key = dayKey(start);
+      if (end > start) (byDay[key] ??= []).push({ start, end, name: nameOf(p), load: bpm ? loadOf((end - start) / 60_000, bpm, days[key]?.rhr, maxHR) : null });
+    }
+    for (let key = from; key <= today; key = addDays(key, 1)) {
+      const list = (byDay[key] ?? []).sort((a, b) => a.start - b.start);
+      const d = list.length ? day(key) : days[key];
+      if (!d) continue;
+      // Exercise that was added, changed or removed later: work that day out again.
+      if (String((d.workouts ?? []).map((w) => [w.start, w.end])) !== String(list.map((w) => [w.start, w.end]))) delete d.final;
+      d.workouts = list;
+    }
+  });
+
+  let totals = {};
+  if (fitness) {
+    try {
+      totals = Object.fromEntries(await stepTotals(api, today));
+      for (const [key, n] of Object.entries(totals)) { const d = days[key] ?? day(key); if (d) d.steps = n; }
+    } catch (e) {
+      // Without them, the minutes are added up below.
+      if (e.status === 401 || e.status === 403 || !e.status) throw e;
+    }
   }
 
   const open = Array.from({ length: heartDays }, (_, i) => addDays(today, -i)).filter((k) => days[k]?.final !== RULES || (fitness && days[k].steps === undefined));
@@ -234,17 +272,19 @@ export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS,
       const bed = mainSleep(days[next])?.start ?? 0;
       const late = bed > midnight ? cache[next] ?? await load(midnight, bed) : { heart: [], steps: [] };
       const d = day(key);
-      d.steps = steps.reduce((a, [, n]) => a + n, 0);
+      d.steps = totals[key] ?? steps.reduce((a, [, n]) => a + n, 0);
       d.worn = heart.length; // minutes
+      d.until = heart.at(-1)?.[0] ?? null; // the newest reading
       delete d.rest;
+      delete d.sport;
       const sat = still.filter(([a, b]) => b > dayStart(key) && a < Math.max(bed, midnight));
-      d.sat = sitting(d, days[next], sat);
       if (!heart.length) d.restStatus = 'noHeartRate';
       else if (!steps.length) d.restStatus = 'noMovementData';
       else {
         delete d.restStatus;
-        d.rest = restWindows(d, days[next], smoothed([...heart, ...late.heart]), [...steps, ...late.steps], maxHR, sat);
+        Object.assign(d, readDay(d, days[next], smoothed([...heart, ...late.heart]), [...steps, ...late.steps], maxHR, sat));
       }
+      d.sat = sitting(d, days[next], sat, d.sport ?? d.workouts);
       // The next night decides when this day ended, so it stays open until then.
       d.final = key < addDays(today, -1) && sure && (arrived(key) || key < addDays(today, -WAITING)) && RULES;
     } catch (e) {

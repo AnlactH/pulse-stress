@@ -1,5 +1,5 @@
 // Invented data for looking around. It runs through the same scoring.
-import { HOUR as H, addDays, dayStart, heartMinutes, restWindows, sitting, wakingDay } from './engine.mjs';
+import { HOUR as H, addDays, dayStart, heartMinutes, readDay, sitting, wakingDay } from './engine.mjs';
 
 const M = 60_000;
 
@@ -26,7 +26,7 @@ export function demoData() {
       temp: (ill ? 34.8 : 34.2) + noise(0.4),
       vo2: 44 + noise(0.6),
       sleeps: [{ start: start + bed * H, end: start + wake * H, asleep: (wake - bed) * 60 * (tense ? 0.72 : 0.93), main: true }],
-      workouts: i % 3 === 1 ? [{ start: start + 18 * H, end: start + 18.75 * H }] : [],
+      workouts: i % 3 === 1 ? [{ start: start + 18 * H, end: start + 18.75 * H, name: 'Tennis', load: 60 }] : [],
     };
     const heart = [];
     const steps = [];
@@ -50,8 +50,8 @@ export function demoData() {
   }
   for (const key of Object.keys(days)) {
     const next = raw[addDays(key, 1)] ?? { heart: [], steps: [] };
-    days[key].rest = restWindows(days[key], days[addDays(key, 1)], [...raw[key].heart, ...next.heart], [...raw[key].steps, ...next.steps], 187, raw[key].still);
-    days[key].sat = sitting(days[key], days[addDays(key, 1)], raw[key].still);
+    Object.assign(days[key], readDay(days[key], days[addDays(key, 1)], [...raw[key].heart, ...next.heart], [...raw[key].steps, ...next.steps], 187, raw[key].still));
+    days[key].sat = sitting(days[key], days[addDays(key, 1)], raw[key].still, days[key].sport);
   }
   const checkIns = [];
   for (let i = 1; i <= 12; i++) {

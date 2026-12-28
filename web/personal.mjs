@@ -193,7 +193,8 @@ export function fitnessAge(days, profile, today = dayKey(Date.now())) {
   const collect = (read) => list.map(read).filter((v) => v != null && Number.isFinite(v));
   const pulse = collect((d) => d.rhr);
   const fitness = collect((d) => d.vo2);
-  const steps = collect((d) => (d.date < today && d.worn >= 600 ? d.steps : null));
+  // Days without the band say little. Where the wearing time was never loaded, a resting pulse shows it was worn.
+  const steps = collect((d) => (d.date < today && (d.worn == null ? d.rhr != null : d.worn >= 600) ? d.steps : null));
   const sleep = collect((d) => nightValue(d, 'sleep'));
   if (pulse.length < AGE_DAYS) return { status: 'learning', days: pulse.length };
 

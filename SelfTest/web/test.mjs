@@ -1,6 +1,6 @@
 // The stress scoring, a sync against a fake Google Health API and the sign-in. The screens are in
 // screens-test.mjs, and accuracy.mjs measures how accurate the scores are. Run: node SelfTest/web/test.mjs
-import { SIGNALS, addDays, agreement, analyze, combine, dayKey, dayOf, dayStart, heartMinutes, measuredAt, momentAt, normal, restWindows, scoreOf, sitting, swing, wakingDay } from '../../web/engine.mjs';
+import { SIGNALS, addDays, agreement, analyze, combine, dayKey, dayOf, dayStart, heartMinutes, measuredAt, momentAt, normal, readDay, scoreOf, sitting, strainOf, swing, wakingDay } from '../../web/engine.mjs';
 import { AGE_DAYS, AGE_WEEKS, NEED, fitnessAge, fitnessTrend, learnMix, typicalFitness } from '../../web/personal.mjs';
 import { fake, fakeHealth } from './fake-health.mjs';
 
@@ -26,7 +26,7 @@ function record(key, hrv, rhr, extra = () => 0, options = {}) {
 }
 function run(records) {
   const days = Object.fromEntries(records.map((r) => [r.day.date, r.day]));
-  for (const r of records) r.day.rest = restWindows(r.day, days[addDays(r.day.date, 1)], heartMinutes(r.heart), r.steps, 187);
+  for (const r of records) Object.assign(r.day, readDay(r.day, days[addDays(r.day.date, 1)], heartMinutes(r.heart), r.steps, 187));
   return analyze(days, {});
 }
 const KEY = '2026-06-11';
@@ -95,7 +95,7 @@ check(near(tense.z, combine([[tense.daytime.z, 0.5], [tense.night.z, 0.5]]), 1e-
   const next = addDays(KEY, 1);
   const beats = (bpm) => list(48 * 60, (m) => [dayStart(KEY) + m * M, bpm(m / 60)]);
   const day = night(KEY, -1, 7);
-  const windows = (later, bpm = () => 70, workouts = [], still = []) => restWindows({ ...day, workouts }, later, beats(bpm), [[dayStart(KEY), 0]], 187, still);
+  const windows = (later, bpm = () => 70, workouts = [], still = []) => readDay({ ...day, workouts }, later, beats(bpm), [[dayStart(KEY), 0]], 187, still).rest;
   const late = windows(night(next, 1.5, 9));
   check(late.at(-1).slot === 101 && late[0].slot === 30, 'A day goes on after midnight until falling asleep');
   check(windows(night(next, -1.5, 7)).at(-1).slot === 89 && windows(undefined).at(-1).slot === 87, 'It ends before midnight for early sleepers, and at 22:00 when the next night is unknown');
@@ -115,14 +115,48 @@ check(near(tense.z, combine([[tense.daytime.z, 0.5], [tense.night.z, 0.5]]), 1e-
   const nap = { ...day, sleeps: [...day.sleeps, { start: at(KEY, 13), end: at(KEY, 13.5), asleep: 25 }] };
   check(sitting(nap, night(next, -5, 7), [[at(KEY, 5), at(KEY, 14)], ...sat.slice(1)]) === (6.5 + 3) * 60 && sitting(day, undefined, []) === null && sitting({ ...day, sleeps: [] }, undefined, sat) === null, 'Sitting is counted from waking up to falling asleep, without naps');
 
-  // Workouts: until when is it left out, in hours of the day?
-  const back = (extra) => {
-    const rest = windows(night(next, 1.5, 9), (h) => 70 + (h < 18.5 ? 0 : extra(h - 18.5)), [{ start: at(KEY, 17), end: at(KEY, 18.5) }]);
-    check(rest.every((w) => w.slot < 68 || w.slot >= 76), 'A workout and the half hour after it never count');
+  // Exercise: until when is it left out, in hours of the day?
+  const played = (during, extra, { logged = true, steps = 70, still = [] } = {}) => {
+    const walked = list(90, (i) => [at(KEY, 17) + i * M, steps]);
+    return readDay({ ...day, workouts: logged ? [{ start: at(KEY, 17), end: at(KEY, 18.5), name: 'Tennis' }] : [] }, night(next, 1.5, 9), beats((h) => 70 + (h < 17 ? 0 : h < 18.5 ? during : extra(h - 18.5))), [[dayStart(KEY), 0], ...walked], 187, still);
+  };
+  const back = (...x) => {
+    const { rest, sport } = played(...x);
+    check(sport.length === 1 && rest.every((w) => w.slot < 68 || w.slot >= 76), 'A match and the half hour after it never count');
     return rest.find((w) => w.slot >= 68).slot / 4;
   };
-  const [easy, hard, stuck] = [back(() => 0), back((h) => 24 * 0.5 ** (h / 0.75)), back(() => 20)];
-  check(easy === 19 && hard > 20 && hard < 21 && stuck === 21.5, `After a workout the day goes on when the pulse has settled (${easy}, ${hard}, at the latest ${stuck})`);
+  const slow = (h) => 24 * 0.5 ** (h / 0.75);
+  const [easy, hard, stuck, loose] = [back(70, () => 0), back(70, slow), back(70, () => 20), back(5, () => 20)];
+  check(easy === 19 && hard > 20 && hard < 21 && stuck > 21.5 && stuck <= 23.5 && loose === 20, `After exercise the day goes on when the pulse has settled (${easy}, ${hard}, at the latest ${stuck}, or ${loose} if hardly any was measured)`);
+  const [seen, missed] = [played(70, slow), played(70, slow, { logged: false })];
+  check(missed.sport.length === 1 && near(missed.sport[0].start, at(KEY, 17), 5 * M) && near(missed.sport[0].end, at(KEY, 18.5), 5 * M) && JSON.stringify(missed.rest) === JSON.stringify(seen.rest) && missed.sport[0].name === null && seen.sport[0].name === 'Tennis', 'A match that Google did not log is found by pulse and steps, with the same result');
+  const lifting = played(60, slow, { logged: false, steps: 0, still: [[at(KEY, 8), at(KEY, 17)], [at(KEY, 18.6), at(KEY, 24)]] });
+  check(lifting.sport.length === 1 && !lifting.rest.some((w) => w.slot >= 68 && w.slot < 78), 'So is lifting weights, with hardly any steps');
+  const panic = played(35, () => 0, { logged: false, steps: 0, still: [[at(KEY, 8), at(KEY, 24)]] });
+  check(panic.sport.length === 0 && panic.rest.some((w) => w.slot === 70 && w.bpm === 105), 'A high pulse while sitting stays stress');
+  const stroll = readDay({ ...day, workouts: [{ start: at(KEY, 17), end: at(KEY, 17.25), name: 'Walk' }] }, night(next, 1.5, 9), beats((h) => (h >= 17 && h < 17.25 ? 95 : h >= 17.25 ? 82 : 70)), list(15, (i) => [at(KEY, 17) + i * M, 100]), 187);
+  check(stroll.rest.some((w) => w.slot === 73), 'After a short walk, a raised pulse soon counts as stress again');
+  const lateMatch = { sport: seen.sport, date: KEY, daytime: { windows: seen.rest.map((w) => ({ ...w, z: 0, score: 50 })) } };
+  check(momentAt(at(KEY, 17.3), { [KEY]: lateMatch }) === null && momentAt(at(KEY, 16.8), { [KEY]: lateMatch }) !== null, 'A check-in during exercise has no measured score');
+  check(near(sitting(day, night(next, -1, 7), [[at(KEY, 16), at(KEY, 20)]], seen.sport), 150, 6), 'Breaks during exercise are no sitting time');
+}
+
+// MARK: The night after exercise
+
+{
+  const nights = (effect, n = 60) => Object.fromEntries(list(n, (i) => {
+    const date = addDays('2026-06-01', i);
+    const after = i % 3 === 1 ? effect : 0; // played the day before
+    return [date, { date, hrv: 55 * Math.exp(-0.1 * (((i * 7) % 11) / 5 - 1 + after)), rhr: 56 + 1.7 * (((i * 5) % 9) / 4 - 1 + after), sleeps: [], workouts: [], sport: i % 3 ? [] : [{ start: 0, end: 1, until: 1, load: 100, name: 'Tennis' }] }];
+  }));
+  const last = addDays('2026-06-01', 58); // a night after a match
+  const [none, some] = [analyze(nights(0), {})[last].night, analyze(nights(0.6), {})[last].night];
+  const plain = nights(0.6);
+  for (const d of Object.values(plain)) d.sport = [];
+  const blind = analyze(plain, {})[last].night;
+  check(some.score - none.score < (blind.score - none.score) / 2 && blind.score > none.score + 8, `What matches do to the night after is learned and taken out (${[none, some, blind].map((x) => x.score.toFixed(0)).join(', ')})`);
+  check(some.components.every((c) => c.sport) && !analyze(nights(0.6), {})[addDays(last, 1)].night.components.some((c) => c.sport), 'It is only mentioned for nights after exercise');
+  check(strainOf([]) === 0 && strainOf(list(30, (i) => [i % 2, -(i % 2)])) === 0 && strainOf(list(90, (i) => [i % 2, 5 * (i % 2)])) === 1 && strainOf(list(4, (i) => [i % 2, i % 2])) < 0.3, 'A few nights prove little, exercise never counts as calming, and it has a limit');
 }
 
 // MARK: Personal mix
@@ -130,7 +164,7 @@ check(near(tense.z, combine([[tense.daytime.z, 0.5], [tense.night.z, 0.5]]), 1e-
 const tenseDays = { ...Object.fromEntries([...history(10), record(KEY, 40, 62, bump(14, 15.5, 20)), record(addDays(KEY, 1), 60, 55)].map((r) => [r.day.date, r])) };
 const scored = (mix) => {
   const all = Object.fromEntries(Object.values(tenseDays).map((r) => [r.day.date, r.day]));
-  for (const r of Object.values(tenseDays)) r.day.rest = restWindows(r.day, all[addDays(r.day.date, 1)], heartMinutes(r.heart), r.steps, 187);
+  for (const r of Object.values(tenseDays)) Object.assign(r.day, readDay(r.day, all[addDays(r.day.date, 1)], heartMinutes(r.heart), r.steps, 187));
   return analyze(all, undefined, mix)[KEY];
 };
 const plain = scored();
@@ -211,6 +245,10 @@ check(near(fitnessAge(napping, thirty, TODAY).parts.find((p) => p.key === 'sleep
 }
 const noWear = life(30, { rhr: 64, steps: 6800, sleep: 7 });
 for (const d of Object.values(noWear).slice(0, 10)) { d.worn = 200; d.steps = 100; }
+// The pulse is only loaded for 20 days, so older days have steps without a wearing time.
+const month = life(30, { rhr: 64, steps: 4000, sleep: 7 });
+Object.values(month).slice(20).forEach((d, i) => { delete d.worn; d.steps = 10000; if (i > 6) { delete d.rhr; d.steps = 50; } });
+check(near(fitnessAge(month, thirty, TODAY).parts.find((p) => p.key === 'steps').value, (19 * 4000 + 7 * 10000) / 26, 1), 'Steps count for all 30 days, not only the days with a loaded pulse');
 check(near(fitnessAge(noWear, thirty, TODAY).parts.find((p) => p.key === 'steps').value, 6800, 1), 'Days without the band do not count as days without steps');
 check(near(typicalFitness(30, 'male'), 45.2, 1e-9) && typicalFitness(19, 'male') === 48 && typicalFitness(90, 'female') === 18.3 && near(typicalFitness(25, ''), 42.8, 1e-9), 'Typical fitness is read between the table’s ages');
 
@@ -254,7 +292,8 @@ check(analyze(days)[today].night.score > 80, 'Synced night is scored');
 const yesterday = analyze(days)[addDays(today, -1)];
 check(yesterday.daytime.status === 'ready' && near(yesterday.daytime.score, 50, 5), 'Synced day is scored');
 check(!JSON.stringify(days).includes('beatsPerMinute') && JSON.stringify(days).length < 400_000, `Stored data stays small (${Math.round(JSON.stringify(days).length / 1024)} KB)`);
-check(days[today].vo2 === 41.5 && days[addDays(today, -3)].steps === 80 && days[addDays(today, -3)].worn === 1440, 'Cardio fitness, steps and wearing time are stored');
+check(days[today].vo2 === 41.5 && days[addDays(today, -3)].steps === 100 && days[addDays(today, -3)].worn === 1440, 'Cardio fitness, Google’s step totals and wearing time are stored');
+check(days[today].until > Date.now() - 3 * M && days[today].until <= Date.now(), 'The time of the newest reading is kept');
 // Days saved by the version before this one have no step totals yet.
 const old = [5, 6].map((i) => days[addDays(today, -i)]);
 for (const d of old) { delete d.steps; delete d.worn; }
@@ -262,7 +301,7 @@ calls.length = 0;
 await sync(days, 187, () => {}, api, { fitness: false });
 check(!old[0].steps && !calls.some((c) => c.type === 'daily-vo2-max'), 'The widget does not load what only the body age needs');
 fitnessStatus = 403;
-check((await sync(days, 187, () => {}, api)).join() === 'cardio fitness' && old.every((d) => d.steps === 80), 'Older days get their steps, and refused cardio fitness stops nothing');
+check((await sync(days, 187, () => {}, api)).join() === 'cardio fitness' && old.every((d) => d.steps === 100), 'Older days get their steps, and refused cardio fitness stops nothing');
 fitnessStatus = 200;
 calls.length = 0;
 tempStatus = 400;
@@ -321,7 +360,7 @@ check(Date.now() - Date.parse(reload) < 93 * M, 'Only the missing 90 minutes are
   calls.length = 0;
   const slow = {};
   const problems = await sync(slow, 187, () => {}, api);
-  check(problems.length === 0 && calls.filter((c) => c.rolled).length === 1 && calls.some((c) => c.type === 'heart-rate' && c.filter) && JSON.stringify(slow[addDays(today, -3)]) === JSON.stringify(fast[addDays(today, -3)]), 'Without averages from Google, single readings give the same result');
+  check(problems.length === 0 && calls.filter((c) => c.rolled && c.type === 'heart-rate').length === 1 && calls.some((c) => c.type === 'heart-rate' && c.filter) && JSON.stringify(slow[addDays(today, -3)]) === JSON.stringify(fast[addDays(today, -3)]), 'Without averages from Google, single readings give the same result');
   fake.byMinute = 'empty';
   const { sync: fresh } = await import('../../web/sync.mjs?again'); // one that Google has not refused yet
   const checked = {};
@@ -342,6 +381,20 @@ check(Date.now() - Date.parse(reload) < 93 * M, 'Only the missing 90 minutes are
   check(later[day3].rest && !later[day3].final, 'If Google has a problem, they are asked for again next time');
   fake.still = 200;
 
+  // Steps that a phone or band sends late still reach days that were finished long ago.
+  calls.length = 0;
+  fake.totals = 9000;
+  await sync(fast, 187, () => {}, api);
+  const asked = calls.filter((c) => c.type === 'steps' && c.rolled);
+  const at = ({ date: d }) => dayStart(`${d.year}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`);
+  check([0, 1, 3, 12, 25].every((i) => fast[addDays(today, -i)].steps === 9000) && !calls.some((c) => c.type === 'heart-rate' && Date.parse(c.rolled?.startTime) < dayStart(addDays(today, -1))), 'Steps that arrive late are taken over on every day, without loading its pulse again');
+  check(asked.length === 1 && at(asked[0].rolled.start) === dayStart(addDays(today, -89)) && at(asked[0].rolled.end) === dayStart(addDays(today, 1)), 'One request asks for the 90 days that Google allows');
+  check(fitnessAge(fast, { age: '30', sex: 'male' }).parts.find((p) => p.key === 'steps').value === 9000, 'They count in the fitness age right away');
+  fake.totals = null;
+  const minutes = {};
+  check((await sync(minutes, 187, () => {}, api)).length === 0 && minutes[day3].steps === 80, 'Without totals from Google, the minutes are added up');
+  fake.totals = 100;
+
   // The band was not synced for days, then sends everything at once.
   fake.away = 4;
   const gap = {};
@@ -350,10 +403,30 @@ check(Date.now() - Date.parse(reload) < 93 * M, 'Only the missing 90 minutes are
   check(!gap[lost].worn && !gap[lost].final && gap[before].final, 'Days whose data is still in the band stay open');
   calls.length = 0;
   await sync(gap, 187, () => {}, api, { heartDays: 8 });
-  check(calls.filter((c) => c.type === 'steps').length === 3, 'Until something arrives, only today, yesterday and the last day with data are asked for');
+  check(calls.filter((c) => c.type === 'steps' && !c.rolled).length === 3, 'Until something arrives, only today, yesterday and the last day with data are asked for');
   fake.away = 0;
   await sync(gap, 187, () => {}, api, { heartDays: 8 });
   check(gap[lost].worn > 1000 && gap[addDays(today, -3)].worn > 1000 && gap[lost].final, 'When the band has synced, those days are filled in');
+
+  // Tennis three days ago from 15:00 to 16:40, logged by Google or not.
+  const [tennis, quiet] = [{ ago: 3, from: 15, to: 16 + 2 / 3 }, fast[day3].rest];
+  const play = async (match, days = {}, options = {}) => { fake.match = match; calls.length = 0; await sync(days, 187, () => {}, api, options); return days; };
+  const [with_, without] = [await play({ ...tennis, logged: true }), await play({ ...tennis, logged: false })];
+  check(with_[day3].workouts[0].name === 'Tennis' && with_[day3].workouts[0].load > 80 && with_[day3].sport[0].name === 'Tennis' && with_[day3].sport.length === 1 && without[day3].workouts.length === 0 && without[day3].sport.length === 1, 'A logged match is kept with its name and load, a missed one is found');
+  check(JSON.stringify(with_[day3].rest) === JSON.stringify(without[day3].rest) && without[day3].rest.length < quiet.length && Math.max(...without[day3].rest.map((w) => w.bpm)) <= 78, 'Both give the same quarter hours, none of them raised by the match');
+  const [scoreWith, scoreNever] = [without, fast].map((d) => analyze(d)[day3].daytime);
+  check(near(scoreWith.score, scoreNever.score, 6) && !scoreWith.episodes.length, `The day scores as without the match (${scoreWith.score.toFixed(0)} and ${scoreNever.score.toFixed(0)})`);
+  await play({ ...tennis, logged: true }, without);
+  check(without[day3].sport[0].name === 'Tennis' && calls.filter((c) => c.type === 'steps' && !c.rolled).length === 3, 'A workout added later is picked up, and only that day is loaded again');
+  await play(null, without);
+  check(!without[day3].workouts.length && !without[day3].sport.length && without[day3].rest.length === quiet.length, 'A workout that was deleted counts no more');
+  await play({ ago: 0, from: 0, to: 0.1, logged: true }, without, { nights: false, nightDays: 8, heartDays: 8 });
+  check(calls.filter((c) => c.type === 'exercise').length === 1 && !calls.some((c) => c.type === 'sleep'), 'Workouts are asked for at every check, not just once a day');
+  fake.match = null;
+  fake.nap = 4;
+  const napped = await play(null);
+  check(napped[addDays(today, -4)].hrv === fast[addDays(today, -4)].hrv && napped[addDays(today, -4)].sleeps.length === 2, 'HRV during a nap does not mix with that of the night');
+  fake.nap = null;
 }
 
 // MARK: Sign-in answer
