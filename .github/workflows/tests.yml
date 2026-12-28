@@ -1,8 +1,7 @@
 name: tests
 
+# For the iPhone app only. The web tracker has its own tests in pages.yml.
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
