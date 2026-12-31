@@ -998,15 +998,14 @@ const clientField = (s, hint = '') => `<label>Google client ID<input id="client"
 
 /** What to eat and take for what, to tick off each day. */
 function checklist(s) {
-  const lists = foods(s.data.weight);
   const had = hadOn(s.data.had, today());
-  const { items, skip } = lists[s.ui.goal] ?? lists.mood;
-  return `${pill('goal', 'What it is for', Object.entries(lists).map(([id, { title }]) => [id, title, lists[id].items === items]))}
-    <div class="eat">${items.map(([id, name, amount]) => `<button data-had="${id}" aria-pressed="${had.includes(id)}"><i></i><span>${name}<br><small class="soft">${amount}</small></span></button>`).join('')}</div>
-    ${skip ? `<p class="soft">Better not: ${skip}</p>` : ''}
-    <p class="soft">Ticks reset each day. If you compete, only buy “NSF Certified for Sport”. With medication or a condition, ask a doctor or pharmacist first.</p>`;
+  const rows = Object.entries(foods(s.data.weight)).map(([id, { title, items, skip }]) => {
+    const done = items.filter(([item]) => had.includes(item)).length;
+    return [id, title, done ? `${done} today` : '', `<div class="eat">${items.map(([item, name, amount]) => `<button data-had="${item}" aria-pressed="${had.includes(item)}"><i></i><span>${name}<br><small class="soft">${amount}</small></span></button>`).join('')}</div>${skip ? `<p class="soft">Better not: ${skip}</p>` : ''}`];
+  });
+  return card('cup', 'Food and supplements', '', `${folds('goal', s.ui.goal, rows)}
+    <p class="soft">Ticks reset each day. If you compete, only buy “NSF Certified for Sport”. With medication or a condition, ask a doctor or pharmacist first.</p>`);
 }
-const ticked = (s) => { const n = hadOn(s.data.had, today()).length; return n ? `${n} today` : 'Checklist'; };
 
 function settings(s) {
   const stays = staysSignedIn();
@@ -1017,13 +1016,12 @@ function settings(s) {
       ${clientField(s)}<button data-do="saveClient">Save client ID</button>`],
     ['about', 'About you', s.data.age ? esc(s.data.age) : 'Not set', `${birthdayField(s, '')}${sexField(s, 'sex')}${sizeField(s, '', 'height', 'Height in cm', 120, 230)}${sizeField(s, '', 'weight', 'Weight in kg', 25, 300)}${habitField(s, 'habit')}<button class="main" data-do="saveAbout">Save</button>
       <p class="soft">Age and sex tell exercise from stress and give your sleep debt and fitness age. Height and weight are only used for caffeine and the amounts of food, and are not needed. ${s.demo ? 'Here it only changes the sample.' : 'It stays on this phone.'}</p>`],
-    ['food', 'Food and supplements', ticked(s), checklist(s)],
     ['widget', 'Widget', s.data.sentAt ? `Sent ${date(dayKey(s.data.sentAt), { month: 'short', day: 'numeric' })}` : '', `${s.learned.mix || s.data.sentAt ? `<p class="soft">The widget keeps the formula you last sent.</p><a class="button main" data-sent href="scriptable:///run/Stress%20Widget?mix=${encodeURIComponent(mix)}">Send my formula to the widget</a>` : ''}
       <a class="button" href="widget.html">Set up the Home Screen widget</a>${stays ? '<button data-do="copySecret">Copy client secret for the widget</button>' : ''}`],
     ['alerts', 'Alerts and reminders', 'In the widget', `<p class="soft">The widget checks your stress by itself, without any open app. It can alert you when stress stays unusually high or you may be getting sick, and show your score at set times.</p><a class="button main" href="scriptable:///run/Stress%20Widget?alerts=1">Set up in Scriptable</a>`],
     ['data', 'Your data', 'On this phone', `<p class="soft">Your readings go straight from Google to this phone and stay here.</p><button data-do="copyData">Copy my data for a new icon</button>
       <p class="soft">Copies your check-ins, what you entered about yourself, your Google client ID and secret. Paste it only into the new Stress app.</p><button data-do="wipe">Delete everything on this phone</button>`],
-  ].filter(([id]) => !s.demo || ['about', 'food'].includes(id)))); // the other rows are about the real data
+  ].filter(([id]) => !s.demo || id === 'about'))); // the other rows are about the real data
 }
 
 function scoreScreen(s) {
@@ -1032,7 +1030,7 @@ function scoreScreen(s) {
     standard: 'It uses a standard formula, which fits your check-ins best.',
     learning: 'It uses a standard formula for now. Your check-ins will tune it to how stress feels for you.',
   }[s.learned.status];
-  return `${heading('Your score', text)}${which(s)}${weights(s)}${settings(s)}${how(s)}${research(s)}
+  return `${heading('Your score', text)}${which(s)}${weights(s)}${checklist(s)}${settings(s)}${how(s)}${research(s)}
     ${card('health', GUIDE, '', `<p>${HINT}</p>
       <p>If you feel fine and the score is high, trust how you feel. If you feel unwell and it is low, trust that too. You don’t have to chase a perfect number, and one bad day means little.</p>
       <p class="soft">The score shows how worked up your body is, not why. Coffee, illness, heat and excitement raise it too. It is not medical advice. ${DOCTOR}</p>`)}`;

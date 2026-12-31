@@ -26,7 +26,7 @@ const load = () => {
 };
 const freshView = (picked = today()) => ({
   tab: 'today', picked, organ: null, part: null, metric: 'stress', range: 14, pick: null, week: null, cell: null,
-  weight: 'hrv', how: null, study: null, row: null, goal: 'mood', nights: null, more: null, logged: null, sheet: false, log: 'feel', amounts: {}, saved: null, // saved: time of the check-in just made
+  weight: 'hrv', how: null, study: null, row: null, goal: null, nights: null, more: null, logged: null, sheet: false, log: 'feel', amounts: {}, saved: null, // saved: time of the check-in just made
 });
 let data = load();
 let demo = false;
@@ -479,7 +479,7 @@ const taps = {
   how: toggle('how'),
   study: toggle('study'),
   row: toggle('row'),
-  goal: choose('goal'),
+  goal: toggle('goal'),
   had(id) { data.had = tick(data.had, today(), id); save(); render(); },
   nights: toggle('nights'),
   more: toggle('more'),

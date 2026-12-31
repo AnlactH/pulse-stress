@@ -1,4 +1,4 @@
-// The checklist of food and supplements in the settings. It changes no score.
+// The checklist of food and supplements, on the page of the score. It changes no score.
 // What it rests on is under Research, "Food and supplements", in screens.mjs.
 
 const grams = (weight, perKg) => `About ${Math.round((weight * perKg) / 5) * 5} g`;

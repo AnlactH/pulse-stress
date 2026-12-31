@@ -66,7 +66,7 @@ for (const d of cases) {
   for (const metric of ['stress', 'hrv', 'rhr', 'sleep']) for (const range of [14, 30]) shows(d, { tab: 'trends', metric, range, pick: addDays(TODAY, -3), cell: [addDays(TODAY, -1), 9] });
   for (const part of [null, 'sleep', 'fitness', 'pulse', 'steps']) shows(d, { tab: 'body', part });
   for (const log of ['feel', 'drink', 'plan']) for (const more of [null, 'sitting', 'nap']) shows(d, { sheet: true, log, more, tab: more ? 'today' : 'trends' });
-  for (const how of ['score', 'reading', 'day', 'night', 'sick', 'bedtime', 'drinks', 'nap', 'plan', 'tuning', 'age']) for (const row of ['google', 'about', 'food', 'widget', 'alerts', 'data']) shows(d, { tab: 'score', how, row, weight: how === 'day' ? 'day' : 'temp' });
+  for (const how of ['score', 'reading', 'day', 'night', 'sick', 'bedtime', 'drinks', 'nap', 'plan', 'tuning', 'age']) for (const row of ['google', 'about', 'widget', 'alerts', 'data']) shows(d, { tab: 'score', how, row, weight: how === 'day' ? 'day' : 'temp' });
 }
 check(wrong.length === 0, `${drawnScreens} screens drawn without holes${wrong.length ? `: ${wrong.slice(0, 5).join(' // ')}` : ''}`);
 const plain = (html) => html.replace(/<svg.*?<\/svg>/gs, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
@@ -352,15 +352,16 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
 
 // The checklist of food and supplements
 {
-  const list = (more, ui = {}) => shows({ ...sample(), ...more }, { tab: 'score', row: 'food', ...ui }).split('data-row="food"')[1].split('data-row="widget"')[0];
+  const list = (more, ui = {}) => shows({ ...sample(), ...more }, { tab: 'score', goal: 'mood', ...ui }).split('Food and supplements</h2>')[1]?.split('</section>')[0] ?? '';
   const said = (more, ui) => plain(list(more, ui));
   const goals = ['mood', 'recovery', 'upkeep'].map((goal) => said({ weight: '' }, { goal }));
   check(/Omega-3/.test(goals[0]) && /Creatine/.test(goals[1]) && /Vitamin D/.test(goals[2]) && !/Creatine/.test(goals[0]) && goals.every((text) => text.includes('ask a doctor or pharmacist')), 'Food and supplements are sorted by what they are for');
   check(goals[1].includes('6 g per kg of body weight') && said({ weight: '80' }, { goal: 'recovery' }).includes('About 480 g on match') && said({ weight: '80' }, { goal: 'recovery' }).includes('About 130 g a day'), 'The amounts follow the weight, if it is known');
   const had = { day: TODAY, ids: ['omega', 'creatine'] };
-  check(list({ had }).includes('data-had="omega" aria-pressed="true"') && list({ had }).includes('data-had="meals" aria-pressed="false"') && said({ had }).includes('2 today') && said({ had: { ...had, day: addDays(TODAY, -1) } }).includes('Checklist') && said({ had: 'odd' }).includes('Checklist'), 'What was ticked stays for the day and is gone on the next');
+  check(list({ had }).includes('data-had="omega" aria-pressed="true"') && list({ had }).includes('data-had="meals" aria-pressed="false"') && (said({ had }).match(/1 today/g) ?? []).length === 2 && !/today/.test(said({ had: { ...had, day: addDays(TODAY, -1) } })) && !/today/.test(said({ had: 'odd' })), 'What was ticked stays for the day and is gone on the next');
   const once = tick(null, TODAY, 'omega');
   check(once.ids.join() === 'omega' && tick(once, TODAY, 'omega').ids.length === 0 && tick(had, addDays(TODAY, 1), 'meals').ids.join() === 'meals' && had.ids.length === 2, 'A second tap takes a tick back, and a new day starts empty');
+  check(!list({}, { goal: null }).includes('data-had') && ['mood', 'recovery', 'upkeep'].every((goal) => list({}, { goal: null }).includes(`data-goal="${goal}" aria-expanded="false"`)) && !shows(sample(), { tab: 'score', row: 'food' }).includes('data-row="food"'), 'It has its own section, with a row to open for each topic');
   const all = Object.values(foods('')).flatMap(({ items }) => items.map(([id]) => id));
   check(new Set(all).size === all.length, 'Every item has a tick of its own');
 }
