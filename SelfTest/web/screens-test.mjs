@@ -1,5 +1,6 @@
 // Draws all screens with invented data and compares what they say with the formulas.
 // Run: node SelfTest/web/screens-test.mjs
+import './clock.mjs';
 import { readFileSync } from 'node:fs';
 import { addDays, analyze, dayKey, dayStart, levelOf, measuredAt, sleepDebts, sleepNeed, wakingDay } from '../../web/engine.mjs';
 import { fitnessTrend, learnMix } from '../../web/personal.mjs';

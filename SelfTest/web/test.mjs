@@ -1,5 +1,6 @@
 // The stress scoring, a sync against a fake Google Health API and the sign-in. The screens are in
 // screens-test.mjs, and accuracy.mjs measures how accurate the scores are. Run: node SelfTest/web/test.mjs
+import './clock.mjs';
 import { SIGNALS, addDays, agreement, analyze, combine, dayKey, dayOf, dayStart, heartMinutes, levelOf, mean, measuredAt, momentAt, normal, readDay, scoreOf, sitting, strainOf, swing, wakingDay } from '../../web/engine.mjs';
 import { AGE_DAYS, AGE_WEEKS, NEED, fitnessAge, fitnessTrend, learnMix, scorer, typicalFitness } from '../../web/personal.mjs';
 import { fake, fakeHealth } from './fake-health.mjs';

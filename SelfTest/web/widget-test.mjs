@@ -1,5 +1,6 @@
 // Runs the finished Scriptable widget against a stand-in for Scriptable and a
 // fake Google. Run: node SelfTest/web/widget-test.mjs [folder for HTML previews]
+import './clock.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { widgetSource } from '../../widget/build.mjs';
 import { fake, fakeHealth } from './fake-health.mjs';
