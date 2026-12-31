@@ -507,6 +507,23 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   const [, age, low] = html.match(/aria-label="Fitness age (\d+), likely between (\d+) and/).map(Number);
   check(age === 18 && low === 18 && plain(html).includes('2 years younger') && plain(html).includes('More helps up to 10,000'), 'Someone young and fit is not made younger than 18');
 }
+// The names of the two ages on the scale never run into each other or off the edge.
+{
+  const cases = [];
+  for (const age of [19, 24, 38, 57, 80]) {
+    for (const [rhr, steps, vo2] of [[44, 14000, 62], [52, 11000, 50], [57, 9000, 44], [60, 8000, 40], [62, 7000, 37], [66, 6000, 33], [72, 4000, 28], [85, 2000, 20]]) {
+      const s = { ...sample(), birthday: '', age: String(age), sex: 'male' };
+      for (const d of Object.values(s.days)) Object.assign(d, { rhr, steps, vo2 });
+      const svg = shows(s, { tab: 'body' }).match(/<svg[^>]*aria-label="Fitness age .*?<\/svg>/s)[0];
+      const [first, second] = [...svg.matchAll(/<text x="([\d.-]+)" y="12" text-anchor="(\w+)"[^>]*>([^<]+)</g)].map(([, x, anchor, text]) => ({ x: Number(x), anchor, wide: text.length * 6.4, age: Number(text.match(/\d+/)[0]) }));
+      cases.push({ gap: second.x - first.x, first, second, svg });
+    }
+  }
+  const apart = cases.map(({ first, second }) => second.age - first.age);
+  check(cases.every(({ gap, first, second }) => gap >= 9.9 && first.anchor === 'end' && second.anchor === 'start' && first.x >= first.wide - 0.1 && second.x + second.wide <= 306.1), `The names of the two ages stay apart in ${cases.length} cases`);
+  check(apart.every((v) => v >= 0) && apart.includes(0) && apart.includes(1) && Math.max(...apart) >= 10, `They include the same age, one year apart and ${Math.max(...apart)} years apart`);
+  globalThis.ageCases = cases.map(({ svg }) => svg);
+}
 // Averages swing less than single days.
 {
   const s = screen(sample(), { tab: 'trends' });

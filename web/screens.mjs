@@ -736,6 +736,16 @@ function freshness(s) {
   return until ? `Not live. Newest reading from your band: ${stop(moment(until))}${late ? ' Open Google Health so it sends the rest, then sync again.' : ''}` : '';
 }
 
+/**
+ * Where the names of the two ages go, the lower age first, each given as [place of its dot, width of its name].
+ * The first name ends and the second begins near its dot, but never in each other or beyond the edge.
+ */
+export function ageLabels([a, wide], [b, wideB]) {
+  const middle = (a + b) / 2;
+  const end = Math.max(Math.min(a + 7, middle - 5), wide);
+  return [end, Math.max(Math.min(Math.max(b - 7, middle + 5), 306 - wideB), end + 10)];
+}
+
 function bodyScreen(s) {
   const r = fitnessAge(s.data.days, s.data);
   if (r.status === 'profile') {
@@ -754,12 +764,13 @@ function bodyScreen(s) {
   const low = Math.max(age - range, YOUNGEST);
   const [from, to] = [Math.min(real, low) - 4, Math.max(real, age + range) + 4];
   const x = (v) => f1(((v - from) / (to - from)) * 306);
-  const older = age > real;
-  const label = (v, text, toRight, fill) => `<text x="${x(v) + (toRight ? -7 : 7)}" y="12" text-anchor="${toRight ? 'start' : 'end'}" style="fill:${fill}">${text}</text>`;
+  const names = [[age, `Fitness ${age}`, 'var(--pick)'], [real, `You ${real}`, '#fff']];
+  const ages = ageLabels(...(age > real ? names.reverse() : names).map(([v, text]) => [Number(x(v)), text.length * 6.4]))
+    .map((at, i) => `<text x="${f1(at)}" y="12" text-anchor="${i ? 'start' : 'end'}" style="fill:${names[i][2]}">${names[i][1]}</text>`).join('');
   const scale = `<section><svg viewBox="0 0 306 50" role="img" aria-label="Fitness age ${age}, likely between ${low} and ${age + range}. Real age ${real}">
     <line x1="0" x2="306" y1="28" y2="28" stroke="#fff" stroke-opacity=".25" stroke-dasharray="2 4"/><line x1="${x(low)}" x2="${x(age + range)}" y1="28" y2="28" stroke="var(--pick)" stroke-opacity=".32" stroke-width="12" stroke-linecap="round"/>
     <circle cx="${x(age)}" cy="28" r="7" fill="var(--pick)"/><circle cx="${x(real)}" cy="28" r="4.5" fill="#fff"/>
-    ${label(age, `Fitness ${age}`, older, 'var(--pick)')}${label(real, `You ${real}`, !older, '#fff')}
+    ${ages}
     <text x="${x(low)}" y="50" text-anchor="middle">${low}</text><text x="${x(age + range)}" y="50" text-anchor="middle">${age + range}</text></svg></section>`;
   const rows = AGE_PARTS.map((p) => ({ ...p, part: r.parts.find((q) => q.key === p.key) }));
   const at = rows.findIndex((p) => p.key === s.ui.part);
