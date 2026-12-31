@@ -191,8 +191,11 @@ const dayChart = (s) => {
   const spot = (t) => clamp(((t - dayStart(key)) / HOUR - FIRST) * 4 * pitch, 0, 306);
   const sport = day.sport.filter((e) => spot(e.end) > 0);
   const bands = sport.map((e) => `<rect x="${f1(spot(e.start))}" y="38" width="${f1(Math.max(spot(e.end) - spot(e.start), 2))}" height="87" rx="4" fill="#fff" fill-opacity=".1"/>`).join('');
-  const done = sport.map((e) => `${esc(e.name ?? 'Exercise')} ${clock(e.start)} - ${clock(e.end)}`);
-  const drank = s.data.drinks.filter((d) => dayOf(d.t, s.data.days) === key).sort((a, b) => a.t - b.t).map((d) => `<div class="line"><span class="soft">${clock(d.t)}</span><span>${amountOf(d.what, d.amount)}${d.what === 'caffeine' ? ' caffeine' : ''}</span></div>`);
+  const entry = (time, what) => `<div class="line"><span class="soft">${time}</span><span>${what}</span></div>`;
+  const entries = (list) => plural(list.length, 'entry', 'entries');
+  const done = sport.map((e) => entry(`${clock(e.start)} - ${clock(e.end)}`, esc(e.name ?? 'Exercise')));
+  const drank = s.data.drinks.filter((d) => dayOf(d.t, s.data.days) === key).sort((a, b) => a.t - b.t).map((d) => entry(clock(d.t), `${amountOf(d.what, d.amount)}${d.what === 'caffeine' ? ' caffeine' : ''}`));
+  const rows = [done.length && ['sport', 'Activity', entries(done), done.join('')], drank.length && ['on', 'Logged', entries(drank), drank.join('')]].filter(Boolean);
   const long = day.daytime.episodes.map((e) => `${clock(e.start)} - ${clock(e.end)}`);
   return card('clock', 'Through the day', legend('Normal'),
     `<div class="slider" data-marker="day"><svg id="day" viewBox="0 0 306 148" tabindex="0" role="slider" aria-label="Time of day" aria-valuemin="0" aria-valuemax="${all.length - 1}" aria-valuenow="0">
@@ -201,7 +204,7 @@ const dayChart = (s) => {
       ${checks.map((at) => `<circle cx="${f1(at)}" cy="131" r="3.4" fill="var(--pick)"/>`).join('')}${labels}</svg>
       ${MARKER}</div>
     <div class="line soft"><span aria-live="polite">Slide across to see any time</span>${checks.length ? '<span class="key"><i class="spot"></i>Check-in</span>' : ''}</div>
-    ${long.length ? `<p>${soft('Unusually high:')} ${stop(list(long))}</p>` : ''}${done.length ? `<p>${soft('Activity:')} ${stop(list(done.length > 4 ? [...done.slice(0, 3), `${done.length - 3} more`] : done))}</p>` : ''}${drank.length ? folds('logged', s.ui.logged, [['on', 'Logged', plural(drank.length, 'entry', 'entries'), drank.join('')]]) : ''}`);
+    ${long.length ? `<p>${soft('Unusually high:')} ${stop(list(long))}</p>` : ''}${rows.length ? folds('logged', s.ui.logged, rows) : ''}`);
 };
 
 /** The line and label at one quarter hour of the day chart. `line` and `label` are places in percent of its width. */

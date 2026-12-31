@@ -173,12 +173,20 @@ check(placed.every(Boolean) && over(shows(sample(), { tab: 'body' }), 306 - 306 
   const picked = addDays(TODAY, -4);
   const drawn = shows(s, { picked });
   const told = [48, 50, 51].map((column) => pin(screen(s, { picked }), column).title);
-  const line = drawn.match(/Activity:<\/span>([^<]*)/)?.[1] ?? '';
-  check(/^ Tennis (6:00|18:00)[^-]* - (6:4\d|18:4\d)[^-]*\.$/.test(line) && told[0] === 'Tennis' && told[2] === 'Settling' && drawn.includes('height="87" rx="4"'), `The day chart shows exercise and names it (${line.trim()} ${told.join(', ')})`);
-  check(!shows(s, { picked: addDays(TODAY, -5) }).includes('Activity:'), 'Days without exercise say nothing about it');
+  const row = (data, logged) => plain(shows(data, { picked, logged }).split('data-logged="sport"')[1]?.split('</section>')[0] ?? '');
+  const line = row(s, 'sport').match(/entry (.*?Tennis)/)?.[1] ?? '';
+  check(/^(6:00|18:00)[^-]* - (6:4\d|18:4\d)[^-]* Tennis$/.test(line) && told[0] === 'Tennis' && told[2] === 'Settling' && drawn.includes('height="87" rx="4"'), `The day chart shows exercise and names it (${line.trim()} ${told.join(', ')})`);
+  check(!shows(s, { picked: addDays(TODAY, -5) }).includes('data-logged="sport"'), 'Days without exercise say nothing about it');
+  check(row(s, null).includes('Activity 1 entry') && !row(s, null).includes('Tennis') && drawn.includes('data-logged="sport" aria-expanded="false"'), 'Exercise is behind a row that opens');
+  const tea = { ...s, drinks: [{ id: 1, t: dayStart(picked) + 9 * 3_600_000, what: 'caffeine', amount: 40 }] };
+  const [first, second] = ['sport', 'on'].map((logged) => row(tea, logged));
+  check(first.includes('Tennis') && !first.includes('40 mg') && !second.includes('Tennis') && second.includes('40 mg caffeine') && first.indexOf('Activity') < first.indexOf('Logged'), 'Activity and Logged open one at a time');
+  const busy = sample();
+  busy.days[picked].sport = [8, 10, 12, 14, 16].map((h) => ({ start: dayStart(picked) + h * 3_600_000, end: dayStart(picked) + (h + 0.5) * 3_600_000, until: dayStart(picked) + (h + 0.5) * 3_600_000, name: `Walk ${h}`, load: 20 }));
+  check(row(busy, 'sport').includes('Activity 5 entries') && [8, 10, 12, 14, 16].every((h) => row(busy, 'sport').includes(`Walk ${h}`)), 'All of the exercise is listed');
   const odd = sample();
   odd.days[picked].sport = [{ start: dayStart(picked) + 9 * 3_600_000, end: dayStart(picked) + 10 * 3_600_000, until: dayStart(picked) + 11 * 3_600_000, name: '<b>x', load: 50 }];
-  check(shows(odd, { picked }).includes("&#60;b") && !shows(odd, { picked }).includes("<b>x"), 'Names from Google can’t add code to the page');
+  check(shows(odd, { picked, logged: 'sport' }).includes("&#60;b") && !shows(odd, { picked, logged: 'sport' }).includes("<b>x"), 'Names from Google can’t add code to the page');
   check(shows(sample(), { tab: 'score', how: 'sport' }).includes('If Google missed it'), '“How it works” explains exercise');
 }
 {
