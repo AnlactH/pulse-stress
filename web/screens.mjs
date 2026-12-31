@@ -3,7 +3,8 @@
 import { FULL_DAY, HOUR, SIGNALS, addDays, agreement, dayKey, dayOf, dayStart, debtNights, debtOf, levelOf, mainSleep, mean, measuredAt, nightReading, nightValue, OWN, ownShare, sd, sleepDebts, sleepNeed, sleepRange, swingOfSum, wakingDay } from './engine.mjs';
 import { awaitingCode, redirectURI, secret, staysSignedIn } from './health.mjs';
 import { AGE_DAYS, AGE_SETTLED, AGE_WEEKS, NEED, YOUNGEST, ageOn, enoughSteps, fitnessAge, fitnessTrend } from './personal.mjs';
-import { DRINKS, FEWEST, HABITS, ON_TIME, PLANS, TYPICAL, WEEK, WITH, WITHOUT, amountFor, amountOf, bodyWater, caffeineOf, drankBefore, effectOf, highest, hoursBefore, leftAt, nextPlan, rhythm, weekBefore } from './habits.mjs';
+import { DRINKS, FEWEST, HABITS, NAP, ON_TIME, PLANS, TYPICAL, WEEK, WITH, WITHOUT, amountFor, amountOf, bodyWater, caffeineOf, drankBefore, effectOf, highest, hoursBefore, leftAt, napPlan, nextPlan, rhythm, weekBefore } from './habits.mjs';
+import { foods, hadOn } from './food.mjs';
 import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, shape, tip, tipWidth } from './draw.mjs';
 
 export const FIRST = 6; // the day is shown from this hour to midnight, or later on a late night
@@ -41,7 +42,7 @@ const isBad = (score) => !isUsual(score) && !isGood(score);
 // MARK: Building blocks
 
 const card = (name, title, right, body) => `<section><div class="line"><h2><span class="badge">${icon(name)}</span>${title}</h2>${right ? `<span class="soft">${right}</span>` : ''}</div>${body}</section>`;
-const heading = (title, text) => `<div class="heading"><h1>${title}</h1><p>${text}</p></div>`;
+const heading = (title, text, small = '') => `<div class="heading"><h1>${title}</h1><p>${text}</p>${small && `<p class="soft">${small}</p>`}</div>`;
 
 const before = {}; // what was chosen when the page was last drawn, for the animations
 /** A pill with one choice. items: [[value, label, chosen, title?], ...] */
@@ -284,6 +285,24 @@ function bedtime(s) {
 /** "1h 8m later than", or "Within 30 min of" */
 const late = (off) => (Math.abs(off) <= ON_TIME ? `Within ${ON_TIME} min of` : `${exact(Math.abs(off))} ${off > 0 ? 'later' : 'earlier'} than`);
 
+/** Whether a nap would help today, how long and when. */
+function nap(s) {
+  const plan = s.ui.picked === today() && napPlan(s.data.days, s.data.plans, s.now, s.data.age);
+  if (!plan) return '';
+  const { status, slept, short, match, minutes, start, from, to } = plan;
+  const least = sleepRange(s.data.age)[0];
+  const [small, value] = {
+    taken: () => [`At ${clock(start)}`, `${minutes}<small class="soft"> min</small>`],
+    none: () => [`You slept ${exact(slept)}`, 'Not needed'],
+    late: () => [`Best before ${clock(to)}`, 'Too late'],
+    open: () => [`${from > s.now ? clock(from) : 'Now'} - ${clock(to)}`, `${minutes.join('-')}<small class="soft"> min</small>`],
+  }[status]();
+  const why = short ? `You slept ${exact(slept)}, and at least ${least} h are recommended.` : match ? 'You have a match today.' : `A nap is suggested after less than ${least} h of sleep, or on the day of a match.`;
+  const how = status !== 'open' ? '' : match ? `Naps of ${NAP.match.join(' to ')} minutes helped athletes most. Be up at least an hour before you play, as you are slower right after.`
+    : 'After a short night, 10 minutes of sleep helped right away and 20 a little later. After 30, people were groggy at first, so set an alarm.';
+  return more(s, 'nap', 'moon', 'Nap', small, value, `<p>${why}${how && ` ${how}`}</p>${status === 'open' ? '<p class="soft">If you fall asleep later at night because of it, skip it.</p>' : ''}`);
+}
+
 /** The next big day and the nights before it. */
 function ahead(s) {
   const key = s.ui.picked;
@@ -375,7 +394,7 @@ function todayScreen(s) {
   const loading = s.busy && !s.data.syncedAt;
   const title = loading ? 'Loading your Fitbit data' : sickOn(s, key) ? `You may ${key === today() ? 'be' : 'have been'} getting sick` : day?.score != null ? `Stress ${key === today() ? 'is' : 'was'} ${VERDICT[levelOf(day.score)]}` : day?.daytime.status === 'calibrating' && key === today() ? 'Learning your normal' : 'No score yet';
   return `<div class="top">${status}<span class="buttons">${syncButton(s)}${round('data-go="-1"', 'left', 'Previous day', key <= oldest)}${round('data-go="1"', 'right', 'Next day', key >= today())}</span></div>
-    ${heading(title, loading ? 'The first time takes about a minute. Please keep this page open.' : summary(s, key))}${s.demo ? '' : finish()}${loading ? '' : scoreCard(s)}${dayChart(s)}${caffeineCard(s)}${seated(s)}${lastNight(s)}${sleepDebt(s)}${bedtime(s)}${ahead(s)}`;
+    ${heading(title, loading ? 'The first time takes about a minute. Please keep this page open.' : summary(s, key), key === today() ? freshness(s) : '')}${s.demo ? '' : finish()}${loading ? '' : scoreCard(s)}${dayChart(s)}${caffeineCard(s)}${seated(s)}${lastNight(s)}${sleepDebt(s)}${nap(s)}${bedtime(s)}${ahead(s)}`;
 }
 
 // MARK: Trends
@@ -709,12 +728,12 @@ function newest(s, key) {
   const v = day[key === 'pulse' ? 'rhr' : 'vo2'];
   return v == null ? '' : `Today ${v.toFixed(key === 'pulse' ? 0 : 1)}`;
 }
-/** When the page was updated, and whether the band has sent its latest readings. */
+/** That the page is not live, and whether the band has sent its latest readings. */
 function freshness(s) {
   if (s.demo || !s.data.syncedAt) return '';
   const until = Math.max(0, ...Object.values(s.data.days).map((d) => d.until ?? 0));
   const late = until && s.data.syncedAt - until > HOUR;
-  return until ? ` The newest reading from your band is from ${moment(until)}.${late ? ' Open Google Health so it sends the rest, then sync again.' : ''}` : '';
+  return until ? `Not live. Newest reading from your band: ${stop(moment(until))}${late ? ' Open Google Health so it sends the rest, then sync again.' : ''}` : '';
 }
 
 function bodyScreen(s) {
@@ -755,7 +774,7 @@ function bodyScreen(s) {
   const top = s.demo ? '' : `<div class="top">${s.busy ? progress(s) : `<span>${s.data.syncedAt ? `Updated ${moment(s.data.syncedAt)}` : ''}</span>`}<span class="buttons">${syncButton(s)}</span></div>`;
   return `${top}${heading(`Your fitness age is about ${age}`, `${off ? `${plural(off, 'year')} ${r.delta < 0 ? 'younger' : 'older'} than you are` : 'The same as your real age'}.`)}${scale}${ageTrend(s, real)}
     ${card('body', 'Data', '', `<div class="split">${picture}<div>${rows.map((p) => `<button class="reading tall" data-part="${p.key}" aria-pressed="${p === chosen}"><span class="soft">${p.name}</span><span class="line"><span class="value">${p.part ? p.show(p.part.value) : '–'}</span><span class="soft">${newest(s, p.key)}</span></span><span class="years"${p.part ? ` style="color:${yearsColor(p.part.years)}"` : ''}>${p.part ? yearsText(p.part.years) : 'No value yet'}</span></button>`).join('')}</div></div><p class="tell" aria-live="polite">${tell}</p>`)}
-    <p class="soft foot">${r.early ? `An early estimate from ${r.days} days. It settles after ${AGE_SETTLED}. ` : ''}The large numbers are your usual over the last 30 days, and only they count. So one day changes them just a little.${freshness(s)}</p>`;
+    <p class="soft foot">${r.early ? `An early estimate from ${r.days} days. It settles after ${AGE_SETTLED}. ` : ''}The large numbers are your usual over the last 30 days, and only they count. So one day changes them just a little. ${freshness(s)}</p>`;
 }
 
 // MARK: Your score
@@ -842,6 +861,7 @@ function how(s) {
   const signed = (v) => `${v < 0 ? '−' : '+'} ${Math.abs(v).toFixed(1)}`;
   const beds = rhythm(s.data.days, today());
   const next = nextPlan(s.data.plans, today());
+  const naps = napPlan(s.data.days, s.data.plans, s.now, s.data.age);
   const age = r.status === 'ready' ? shownAge(s, r).age : null;
   const rows = [
     ['score', 'Stress score', right(score), both ? `distance = (${total}% × day ${far(day.daytime.z)} + ${100 - total}% × night ${far(day.night.z)}) ÷ ${swingOfSum([day.share, 1 - day.share]).toFixed(2)} = ${far(day.z)}` : `distance = (${total}% × day + ${100 - total}% × night) ÷ usual swing`,
@@ -861,6 +881,7 @@ function how(s) {
       `your body water = ${self.water.toFixed(1)} L, from height, weight, age and sex<br>half gone every = 4.3 h × (your water ÷ ${bodyWater(TYPICAL).toFixed(1)} L) ÷ (how fast you break it down ÷ typical)`,
       `Caffeine spreads through the water in your body, so a bigger body holds the same cup more thinly. The liver breaks it down at a rate that follows weight, build and sex, measured in 786 adults. The 4.3 h for a typical adult is what the two sleep limits of the review above agree on, and ${Math.round(self.limit)} mg is what both leave at bedtime${self.own ? ', here scaled to your own body water' : ''}. A coffee peaks after about 45 min.
       ${self.own ? 'Your height and weight are in this.' : 'Add your height and weight in Settings to fit this to you.'} Body size alone only moves it between about 3.5 and 5 h. Smoking makes it about a third faster and hormonal contraception about 40% slower. Even so, of two people of the same size one may clear it in 2 h and the other in 9, and no wristband can tell which you are. Treat the numbers as a rough guide.`],
+    ['nap', 'Nap', naps ? { taken: 'Taken', none: 'Not needed', late: 'Too late', open: 'Suggested' }[naps.status] : 'No data', `${clock(dayStart(today()) + NAP.from * HOUR)} - ${clock(dayStart(today()) + NAP.to * HOUR)}, ${NAP.awake} h after getting up`, `Suggested after less than ${low} h of sleep, or on the day of a match. The length is time asleep: ${NAP.short.join(' to ')} minutes after a short night, ${NAP.match.join(' to ')} before a match. The hours come from a review of athletes. The ${NAP.awake} hours are our own guess for late risers. A nap counts toward your sleep debt, and the time of it is left out of your stress score.`],
     ['plan', 'Big day', next ? PLANS[next.kind] : 'None', 'bedtime = getting up − goal ÷ share of the time in bed asleep', `The goal is ${neat(sleepNeed(s.data.age))} a night, and for a match ${high} h, the most that is recommended ${hasAge(s) ? 'at your age' : 'for adults'}. The ${WEEK} nights before count, naps included. How much this helps is uncertain: the tennis study had 12 players and no comparison group, and there is none on interviews.`],
     ['tuning', 'Tuning', status === 'learning' ? `${have.checkIns} of ${NEED.checkIns}` : tuned ? 'On' : 'Off', 'new weight = standard + what check-ins show',
       `Readings that follow how you feel count more (Bayesian ridge regression). It needs ${NEED.checkIns} check-ins over ${NEED.days} days, and is only used if it beats the standard on days it has not seen.${status === 'personal' ? ` Of two moments, it picked the more stressful one ${percent(after)} of the time, the standard ${percent(was)}.` : ''}`],
@@ -870,7 +891,7 @@ function how(s) {
 }
 
 /** The topics in RESEARCH that a formula rests on. The others are a choice of this app. */
-const BASED_ON = { yours: ['swing'], sport: ['sport'], night: ['stress', 'sick'], sick: ['sick'], debt: ['debt'], bedtime: ['bedtime'], drinks: ['drinks'], caffeine: ['caffeine'], plan: ['plan', 'debt'], age: ['years', 'fitness', 'pulse', 'steps', 'sleep'] };
+const BASED_ON = { yours: ['swing'], sport: ['sport'], night: ['stress', 'sick'], sick: ['sick'], debt: ['debt'], bedtime: ['bedtime'], drinks: ['drinks'], caffeine: ['caffeine'], nap: ['nap'], plan: ['plan', 'debt'], age: ['years', 'fitness', 'pulse', 'steps', 'sleep'] };
 const studyLink = (name, number) => `<a href="https://pubmed.ncbi.nlm.nih.gov/${number}/" target="_blank" rel="noopener">${name}</a>`;
 function sources(id) {
   const names = new Map((BASED_ON[id] ?? []).flatMap((topic) => RESEARCH.find(([key]) => key === topic)[2]).map(([name, number]) => [number, name.split(',')[0]]));
@@ -919,11 +940,36 @@ const RESEARCH = [
     ['Liguori 1997, Pharmacology, Biochemistry and Behavior', 9329065, '13 people. Caffeine from coffee peaked after 42 minutes, as it did from cola, and sooner than from a capsule.'],
     ['Seng 2009, Journal of Clinical Pharmacy and Therapeutics', 19125908, '24 healthy men. Half the caffeine was gone after 4.3 hours in non-smokers and 3.0 hours in smokers.'],
     ['Blanchard 1983, Journal of Pharmacokinetics and Biopharmaceutics', 6886969, 'Young and elderly men broke caffeine down at the same rate, so age itself changes little. Between people the half-life ran from 2.3 to 9.9 hours.']]],
+  ['nap', 'Naps', [
+    ['Brooks 2006, Sleep', 16796222, '24 young adults after a night of about 5 hours. A nap of 10 minutes helped right away and for up to 155 minutes. One of 20 helped after about half an hour. After 30 minutes, people were less alert at first.'],
+    ['Mesas 2023, British Journal of Sports Medicine', 36690376, '22 trials with 291 active men aged 18 to 35. Naps improved physical and mental performance, most of all those of 30 to 60 minutes, more than an hour before the test. Women were not studied.'],
+    ['Lastella 2021, Nature and Science of Sleep', 34194254, '37 studies of athletes. It recommends naps between 1 and 4 p.m. and at least 30 minutes to wake up before playing. Most of the studies gave few details.'],
+    ['Romyn 2022, International Journal of Sports Physiology and Performance', 35606094, '12 trained men. After naps of 1 or 2 hours they felt less ready to play, so the authors advise about an hour in between.'],
+    ['Mantua 2017, Sleep Medicine', 28899546, 'A review. Naps have clear benefits, but people who nap often also have more illnesses. Which causes which is not known.']]],
   ['plan', 'Sleep before a big day', [
     ['Schwartz 2015, Physiology and Behavior', 26325012, '12 college tennis players aimed for 9 hours a night for a week, naps included. They slept 8.9 instead of 7.1 hours, and 42% instead of 36% of their serves were in. Few players and no comparison group, so practice could be part of it.'],
     ['Okano 2019, npj Science of Learning', 31583118, '88 students with a wearable. Longer, better and more regular sleep in the weeks before a test went with better grades. The single night before made no difference.'],
     ['Rupp 2009, Sleep', 19294951, '24 adults. Those who spent 10 hours in bed for a week stayed more alert when their nights were cut short afterwards.']]],
   ['sitting', 'Sitting', [['Zheng 2026, Nature Communications', 41946734, '15,327 Fitbit users. The middle one sat 11.6 h and took 7,416 steps a day, which is what the Sitting row shows as “Others”. Those who sat 14 h a day instead of 8 got several illnesses more often. For six of them, such as high blood pressure and diabetes, 1,700 to 5,500 more steps a day made up for it. For heart disease, no number did. It shows who got ill, not what caused it.', 'one author gets research money from Google, which owns Fitbit']]],
+  ['food', 'Food and supplements', [
+    ['Bayes 2022, The American Journal of Clinical Nutrition', 35441666, 'Young men with depression. After 12 weeks of Mediterranean food their symptoms had fallen far more than with friendly company alone. They knew what they were getting, which can make the difference look larger.'],
+    ['Firth 2019, Psychosomatic Medicine', 30720698, 'All trials of better diets together. The effect on low mood was small, and there was none on anxiety.'],
+    ['Bafkar 2024, BMC Psychiatry', 38890670, '23 trials of omega-3 for anxiety. About 2 g a day did most and less did little, but the certainty is very low. This app stays at 1 g because of the next study.'],
+    ['Gencer 2021, Circulation', 34612056, '7 trials with 81,210 patients, 65 years old on average. An irregular heartbeat was more common with omega-3: 12% at up to 1 g a day and 49% above that.'],
+    ['Gerolymos 2026, Molecular Psychiatry', 42410082, '31 trials of L-theanine. One dose of 200 mg helped attention. Less stress was modest and mostly came from weaker trials.', 'one author founded a supplement company'],
+    ['Alsanie 2026, Complementary Therapies in Medicine', 41644067, '22 trials of ashwagandha. Less stress and anxiety, but the trials differ a lot.'],
+    ['Björnsson 2020, Liver International', 31991029, 'Five people with liver injury and jaundice after ashwagandha. None had liver failure.'],
+    ['Mahmoudi 2026, Nutritional Neuroscience', 41693488, '34 trials of saffron. People rated their own mood better, but clinicians saw no clear change.'],
+    ['Ranchordas 2013, Journal of Sports Science and Medicine', 24149799, 'Advice for tennis: 6 to 10 g of carbs and about 1.6 g of protein per kg a day. This app uses the lower end for carbs.'],
+    ['Morton 2018, British Journal of Sports Medicine', 28698222, '49 studies. Protein beyond about 1.6 g per kg a day added no more muscle.', 'an author was paid by the US National Dairy Council'],
+    ['Res 2012, Medicine and Science in Sports and Exercise', 22330017, 'Protein right before sleep was used well overnight, and muscles built up more.'],
+    ['Kreider 2017, Journal of the International Society of Sports Nutrition', 28615996, 'A review. Creatine helps training and was safe in healthy people.'],
+    ['Eckert 2025, British Journal of Nutrition', 41189312, '11 trials of creatine for low mood. The benefit was too small to matter on average and may be none, so it is listed for recovery only.'],
+    ['Daab 2026, Sports Medicine - Open', 41945263, 'Tart cherry juice. Strength came back faster after hard exercise, soreness did not clearly improve. The certainty is low to moderate.'],
+    ['Wastyk 2021, Cell', 34256014, '36 adults ate more fiber or more fermented food. Fermented food lowered signs of inflammation.', 'some authors founded gut health companies'],
+    ['Schuster 2025, Nature and Science of Sleep', 40918053, 'Poor sleepers took magnesium for 4 weeks. The benefit was small, and larger in those who eat little of it.', 'an author is funded by supplement makers'],
+    ['Farrokhyar 2015, Sports Medicine', 25277808, 'Many athletes have too little vitamin D, above all in winter and spring.'],
+    ['Al-Saad 2026, Frontiers in Sports and Active Living', 41908212, '44 studies. About 9 to 15% of the supplements tested held banned or unapproved substances, most often pre-workouts, weight-loss and muscle products.']]],
   ['fitness', 'Cardio fitness', [
     ['Lang 2024, British Journal of Sports Medicine', 38599681, 'Each step in fitness (3.5 ml/kg/min) went with an 11 to 17% lower risk of dying. Fitness age uses 11%.'],
     ['Kaminsky 2015, Mayo Clinic Proceedings', 26455884, 'Typical fitness by age and sex, measured on treadmills.']]],
@@ -950,6 +996,18 @@ const secretField = () => `<label>Client secret<input id="secret" type="password
 const secretHelp = 'Find it in your <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Google project</a>: open Stress tracker, tap Add secret and copy the new one. Treat it like a password. It is stored only on this phone and sent only to Google.';
 const clientField = (s, hint = '') => `<label>Google client ID<input id="client" autocomplete="off" autocapitalize="off" spellcheck="false"${hint} value="${esc(s.data.clientId)}"></label>`;
 
+/** What to eat and take for what, to tick off each day. */
+function checklist(s) {
+  const lists = foods(s.data.weight);
+  const had = hadOn(s.data.had, today());
+  const { items, skip } = lists[s.ui.goal] ?? lists.mood;
+  return `${pill('goal', 'What it is for', Object.entries(lists).map(([id, { title }]) => [id, title, lists[id].items === items]))}
+    <div class="eat">${items.map(([id, name, amount]) => `<button data-had="${id}" aria-pressed="${had.includes(id)}"><i></i><span>${name}<br><small class="soft">${amount}</small></span></button>`).join('')}</div>
+    ${skip ? `<p class="soft">Better not: ${skip}</p>` : ''}
+    <p class="soft">Ticks reset each day. If you compete, only buy “NSF Certified for Sport”. With medication or a condition, ask a doctor or pharmacist first.</p>`;
+}
+const ticked = (s) => { const n = hadOn(s.data.had, today()).length; return n ? `${n} today` : 'Checklist'; };
+
 function settings(s) {
   const stays = staysSignedIn();
   const mix = s.learned.mix && s.data.adjust ? JSON.stringify(s.learned.mix) : 'standard';
@@ -958,13 +1016,14 @@ function settings(s) {
       : `<p>Google asks you to sign in again every hour. Add your client secret once and this page renews the sign-in by itself.</p>${secretField()}<button class="main" data-do="stay">Stay signed in</button><p class="soft">${secretHelp}</p>`}
       ${clientField(s)}<button data-do="saveClient">Save client ID</button>`],
     ['about', 'About you', s.data.age ? esc(s.data.age) : 'Not set', `${birthdayField(s, '')}${sexField(s, 'sex')}${sizeField(s, '', 'height', 'Height in cm', 120, 230)}${sizeField(s, '', 'weight', 'Weight in kg', 25, 300)}${habitField(s, 'habit')}<button class="main" data-do="saveAbout">Save</button>
-      <p class="soft">Age and sex tell exercise from stress and give your sleep debt and fitness age. Height and weight are only used for caffeine, and are not needed. ${s.demo ? 'Here it only changes the sample.' : 'It stays on this phone.'}</p>`],
+      <p class="soft">Age and sex tell exercise from stress and give your sleep debt and fitness age. Height and weight are only used for caffeine and the amounts of food, and are not needed. ${s.demo ? 'Here it only changes the sample.' : 'It stays on this phone.'}</p>`],
+    ['food', 'Food and supplements', ticked(s), checklist(s)],
     ['widget', 'Widget', s.data.sentAt ? `Sent ${date(dayKey(s.data.sentAt), { month: 'short', day: 'numeric' })}` : '', `${s.learned.mix || s.data.sentAt ? `<p class="soft">The widget keeps the formula you last sent.</p><a class="button main" data-sent href="scriptable:///run/Stress%20Widget?mix=${encodeURIComponent(mix)}">Send my formula to the widget</a>` : ''}
       <a class="button" href="widget.html">Set up the Home Screen widget</a>${stays ? '<button data-do="copySecret">Copy client secret for the widget</button>' : ''}`],
     ['alerts', 'Alerts and reminders', 'In the widget', `<p class="soft">The widget checks your stress by itself, without any open app. It can alert you when stress stays unusually high or you may be getting sick, and show your score at set times.</p><a class="button main" href="scriptable:///run/Stress%20Widget?alerts=1">Set up in Scriptable</a>`],
     ['data', 'Your data', 'On this phone', `<p class="soft">Your readings go straight from Google to this phone and stay here.</p><button data-do="copyData">Copy my data for a new icon</button>
       <p class="soft">Copies your check-ins, what you entered about yourself, your Google client ID and secret. Paste it only into the new Stress app.</p><button data-do="wipe">Delete everything on this phone</button>`],
-  ].filter(([id]) => !s.demo || id === 'about'))); // the other rows are about the real data
+  ].filter(([id]) => !s.demo || ['about', 'food'].includes(id)))); // the other rows are about the real data
 }
 
 function scoreScreen(s) {
@@ -1044,7 +1103,7 @@ const sheet = (s) => `<div class="sheet" role="dialog" aria-label="Log something
 export const SLIDES = { day: scoreCard, pick: dayByDay, debt: debtByDay, bed: bedtimes, cell: hours, week: (s) => ageTrend(s, Number(s.data.age)) };
 const SCREENS = { today: todayScreen, trends: trendsScreen, body: bodyScreen, score: scoreScreen };
 
-function dock(s) {
+export function dock(s) {
   const tab = (id, name, title) => [id, icon(name), s.ui.tab === id, title];
   const add = `<button class="add" data-do="sheet" aria-expanded="${s.ui.sheet}" aria-label="${s.ui.sheet ? 'Close check-in' : 'Check in'}">${icon(s.ui.sheet ? 'close' : 'plus')}</button>`;
   return `${s.ui.sheet ? '<div class="scrim" data-do="sheet"></div>' : ''}<nav class="dock">${s.ui.sheet ? sheet(s) : ''}${pill('tab', 'Screens', [tab('today', 'home', 'Today'), tab('trends', 'bars', 'Trends'), ['check-in', add], tab('body', 'body', 'Fitness age'), tab('score', 'sliders', 'Your score and settings')], 'tabs')}</nav>`;
@@ -1072,8 +1131,10 @@ export function mood(s) {
 }
 
 /** @param s {data, results, tuned, standard, learned, demo, busy, note, ui} */
-export function page(s) {
-  return `${s.demo ? '<div class="line sample"><span>Sample data</span><button class="small" data-do="leave">Close sample</button></div>' : ''}${noteCard(s)}${SCREENS[s.ui.tab](s)}${dock(s)}`;
+export const page = (s) => content(s) + dock(s);
+/** All but the bar at the bottom, which stays when the rest is drawn again. */
+export function content(s) {
+  return `${s.demo ? '<div class="line sample"><span>Sample data</span><button class="small" data-do="leave">Close sample</button></div>' : ''}${noteCard(s)}${SCREENS[s.ui.tab](s)}`;
 }
 
 export const welcome = (s) => `${heading('Stress', 'See how stressed your body is, using your Fitbit. You get one score a day. 50 is your own normal, higher means more stress.')}

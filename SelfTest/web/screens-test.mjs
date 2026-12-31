@@ -19,6 +19,7 @@ const { setSecret } = await import('../../web/health.mjs');
 const { demoData } = await import('../../web/demo.mjs');
 const { MARKERS, SLIDES, ageNote, caffeineCard, columns, mood, page, pin, welcome } = await import('../../web/screens.mjs');
 const { caffeineOf } = await import('../../web/habits.mjs');
+const { foods, tick } = await import('../../web/food.mjs');
 const { glow } = await import('../../web/draw.mjs');
 const TODAY = wakingDay(Date.now());
 const VIEW = { tab: 'today', organ: null, part: null, metric: 'stress', range: 14, pick: null, cell: null, weight: 'hrv', how: null, study: null, row: null, more: null, log: 'feel', sheet: false, saved: null };
@@ -64,8 +65,8 @@ for (const d of cases) {
   for (const back of [0, 1, 5, 13, 24]) for (const organ of [null, 'heart', 'sleep', 'resp', 'hrv', 'rhr', 'temp']) shows(d, { picked: addDays(TODAY, -back), organ });
   for (const metric of ['stress', 'hrv', 'rhr', 'sleep']) for (const range of [14, 30]) shows(d, { tab: 'trends', metric, range, pick: addDays(TODAY, -3), cell: [addDays(TODAY, -1), 9] });
   for (const part of [null, 'sleep', 'fitness', 'pulse', 'steps']) shows(d, { tab: 'body', part });
-  for (const log of ['feel', 'drink', 'plan']) for (const more of [null, 'sitting']) shows(d, { sheet: true, log, more, tab: more ? 'today' : 'trends' });
-  for (const how of ['score', 'reading', 'day', 'night', 'sick', 'bedtime', 'drinks', 'plan', 'tuning', 'age']) for (const row of ['google', 'about', 'widget', 'alerts', 'data']) shows(d, { tab: 'score', how, row, weight: how === 'day' ? 'day' : 'temp' });
+  for (const log of ['feel', 'drink', 'plan']) for (const more of [null, 'sitting', 'nap']) shows(d, { sheet: true, log, more, tab: more ? 'today' : 'trends' });
+  for (const how of ['score', 'reading', 'day', 'night', 'sick', 'bedtime', 'drinks', 'nap', 'plan', 'tuning', 'age']) for (const row of ['google', 'about', 'food', 'widget', 'alerts', 'data']) shows(d, { tab: 'score', how, row, weight: how === 'day' ? 'day' : 'temp' });
 }
 check(wrong.length === 0, `${drawnScreens} screens drawn without holes${wrong.length ? `: ${wrong.slice(0, 5).join(' // ')}` : ''}`);
 const plain = (html) => html.replace(/<svg.*?<\/svg>/gs, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
@@ -142,10 +143,10 @@ check(['hrv', 'rhr', 'sleep'].every((metric) => felt({ tab: 'trends', metric }) 
   && felt({ organ: 'heart' }) === Math.max(of('hrv'), of('rhr')) && felt({ tab: 'trends', metric: 'hrv', pick: addDays(TODAY, -1) }) !== of('hrv') && felt({ tab: 'body' }) < 50 && mood(screen({ ...sample(), days: {} }, { organ: 'hrv' })) == null, 'The background follows the reading that is open');
 const topics = [...ownPage.matchAll(/data-study="(\w+)"/g)].map(([, study]) => shows(sample(), { tab: 'score', study }));
 const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">\p{Lu}[\p{L} -]+ (?:19|20)\d\d[ab]?, /gu)].map((m) => m[1]));
-check(papers.every((p) => p.length) && papers.length === 17 && new Set(papers.flat()).size === 45 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 45 studies behind the formulas');
+check(papers.every((p) => p.length) && papers.length === 19 && new Set(papers.flat()).size === 68 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 68 studies behind the formulas');
 const origins = [...ownPage.matchAll(/data-how="(\w+)"/g)].map(([, how]) => shows(sample(), { tab: 'score', how }).match(/<p class="soft sources">(.*?)<\/p>/)?.[1] ?? '');
 const cited = origins.map((html) => [...html.matchAll(/nih\.gov\/(\d+)\//g)].map((m) => m[1]));
-check(origins.length === 14 && origins.every((html, i) => (cited[i].length ? html.startsWith('Sources: ') && new Set(cited[i]).size === cited[i].length : html.startsWith('Not from a study'))) && cited.flat().every((number) => papers.flat().includes(number)) && cited.filter((c) => c.length).length === 10, 'Every formula says which studies it rests on, or that there are none');
+check(origins.length === 15 && origins.every((html, i) => (cited[i].length ? html.startsWith('Sources: ') && new Set(cited[i]).size === cited[i].length : html.startsWith('Not from a study'))) && cited.flat().every((number) => papers.flat().includes(number)) && cited.filter((c) => c.length).length === 11, 'Every formula says which studies it rests on, or that there are none');
 check(plain(ownPage).indexOf('A guide, not a rule') > plain(ownPage).indexOf('Living with scores'), 'The note that the score is only a guide comes last');
 {
   const { reminder } = await import('../../web/screens.mjs');
@@ -348,6 +349,37 @@ const icon = readFileSync(new URL('../../web/icon.png', import.meta.url));
 check(icon.readUInt32BE(16) === 512 && icon.readUInt32BE(20) === 512 && icon[25] === 2, 'The icon is 512 px wide and has no see-through parts, which iPhones would fill with black');
 setSecret('id', 'hidden-value');
 check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row }).includes('hidden-value')), 'The client secret never appears on the page');
+
+// The checklist of food and supplements
+{
+  const list = (more, ui = {}) => shows({ ...sample(), ...more }, { tab: 'score', row: 'food', ...ui }).split('data-row="food"')[1].split('data-row="widget"')[0];
+  const said = (more, ui) => plain(list(more, ui));
+  const goals = ['mood', 'recovery', 'upkeep'].map((goal) => said({ weight: '' }, { goal }));
+  check(/Omega-3/.test(goals[0]) && /Creatine/.test(goals[1]) && /Vitamin D/.test(goals[2]) && !/Creatine/.test(goals[0]) && goals.every((text) => text.includes('ask a doctor or pharmacist')), 'Food and supplements are sorted by what they are for');
+  check(goals[1].includes('6 g per kg of body weight') && said({ weight: '80' }, { goal: 'recovery' }).includes('About 480 g on match') && said({ weight: '80' }, { goal: 'recovery' }).includes('About 130 g a day'), 'The amounts follow the weight, if it is known');
+  const had = { day: TODAY, ids: ['omega', 'creatine'] };
+  check(list({ had }).includes('data-had="omega" aria-pressed="true"') && list({ had }).includes('data-had="meals" aria-pressed="false"') && said({ had }).includes('2 today') && said({ had: { ...had, day: addDays(TODAY, -1) } }).includes('Checklist') && said({ had: 'odd' }).includes('Checklist'), 'What was ticked stays for the day and is gone on the next');
+  const once = tick(null, TODAY, 'omega');
+  check(once.ids.join() === 'omega' && tick(once, TODAY, 'omega').ids.length === 0 && tick(had, addDays(TODAY, 1), 'meals').ids.join() === 'meals' && had.ids.length === 2, 'A second tap takes a tick back, and a new day starts empty');
+  const all = Object.values(foods('')).flatMap(({ items }) => items.map(([id]) => id));
+  check(new Set(all).size === all.length, 'Every item has a tick of its own');
+}
+
+// Naps, and that the page is not live
+{
+  const with_ = (asleep, more = {}) => { const s = sample(); const key = TODAY; const start = dayStart(key); s.days[key] = { ...s.days[key], sleeps: [{ start, end: start + 8 * H, asleep, main: true }, ...(more.sleeps ?? [])], until: more.until }; return { ...s, plans: more.plans ?? [], age: '20', ...(more.syncedAt && { syncedAt: more.syncedAt }) }; };
+  const row = (s, ui = {}) => plain(shows(s, ui).split('data-more="nap"')[1]?.split('</section>')[0] ?? '');
+  const early = Date.now() - 3 * H; // 12:00, as the tests run at 15:00
+  const on = (s, now) => plain(page(screen(s, { more: 'nap' }, { now })).split('data-more="nap"')[1].split('</section>')[0]);
+  check(/10-20 min/.test(on(with_(330), early)) && /You slept 5h 30m, and at least 7 h/.test(on(with_(330), early)) && /1:00 .*- 4:00/.test(on(with_(330), early)), `After a short night the home page suggests a nap (${on(with_(330), early).slice(24, 70).trim()})`);
+  check(row(with_(330)).includes('Now - ') && row(with_(480)).includes('Not needed') && !row(with_(480)).includes('recommended'), 'It says when one can start now, or that none is needed');
+  check(/30-60 min/.test(on(with_(480, { plans: [{ date: TODAY, kind: 'match' }] }), early)) && /at least an hour before you play/.test(on(with_(480, { plans: [{ date: TODAY, kind: 'match' }] }), early)), 'Before a match it is longer, with time to wake up');
+  check(!shows(with_(330), { picked: addDays(TODAY, -1) }).includes('data-more="nap"') && !shows({ ...sample(), days: {} }).includes('data-more="nap"'), 'Earlier days and days without a night have no nap row');
+  const known = with_(480, { until: Date.now() - 20 * M, syncedAt: Date.now() - 5 * M });
+  const behind = with_(480, { until: Date.now() - 3 * H, syncedAt: Date.now() - 5 * M });
+  check(plain(shows(known)).includes('Not live. Newest reading from your band: ') && !plain(shows(known)).includes('Open Google Health') && plain(shows(behind)).includes('Open Google Health so it sends the rest'), 'The home page says that it is not live, and what to do when the band is behind');
+  check(!shows(known, { picked: addDays(TODAY, -1) }).includes('Not live') && !shows(known, {}, { demo: true }).includes('Not live'), 'Other days and the sample do not');
+}
 
 // Logs, bedtimes and big days
 {

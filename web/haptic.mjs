@@ -34,7 +34,7 @@ export function tapTicks() {
     /** Puts a label over each of these controls. One that is off gives no tick. */
     cover(controls) {
       for (const control of controls) {
-        if (control.disabled || control.htmlFor === TICK || control.namespaceURI?.endsWith('svg')) continue;
+        if (control.disabled || control.htmlFor === TICK || control.lastElementChild?.htmlFor === TICK || control.namespaceURI?.endsWith('svg')) continue;
         const label = document.createElement('label');
         label.htmlFor = TICK;
         label.className = 'touch';

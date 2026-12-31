@@ -5,17 +5,20 @@ import { ageOn, learnMix, scorer } from './personal.mjs';
 import { demoData } from './demo.mjs';
 import { DRINKS, amountFor, asDrink } from './habits.mjs';
 import { glow } from './draw.mjs';
+import { tick } from './food.mjs';
 import { TICK, haptics, tapTicks } from './haptic.mjs';
 import { pack, unpack } from './move.mjs';
 import { stopGliding, swipe } from './swipe.mjs';
-import { MARKERS, SLIDES, ageNote, caffeineCard, daysAgo, esc, mood, page, reminder, welcome, whichDay } from './screens.mjs';
+import { MARKERS, SLIDES, ageNote, caffeineCard, content, daysAgo, dock, esc, mood, reminder, welcome, whichDay } from './screens.mjs';
 
 const STORE = 'pulse-stress.data';
 const app = document.getElementById('app');
+app.innerHTML = '<div class="view"></div><div class="bar"></div>';
+const [view, bar] = app.children;
 const today = () => wakingDay(Date.now());
 
 const load = () => {
-  const blank = { clientId: '', age: '', birthday: '', sex: '', height: '', weight: '', habit: '', adjust: true, days: {}, checkIns: [], drinks: [], plans: [], syncedAt: null, sentAt: null };
+  const blank = { clientId: '', age: '', birthday: '', sex: '', height: '', weight: '', habit: '', adjust: true, days: {}, checkIns: [], drinks: [], plans: [], had: null, syncedAt: null, sentAt: null };
   try {
     const known = { ...blank, ...JSON.parse(localStorage.getItem(STORE)) };
     return { ...known, drinks: known.drinks.map(asDrink).filter(Boolean) };
@@ -23,7 +26,7 @@ const load = () => {
 };
 const freshView = (picked = today()) => ({
   tab: 'today', picked, organ: null, part: null, metric: 'stress', range: 14, pick: null, week: null, cell: null,
-  weight: 'hrv', how: null, study: null, row: null, nights: null, more: null, logged: null, sheet: false, log: 'feel', amounts: {}, saved: null, // saved: time of the check-in just made
+  weight: 'hrv', how: null, study: null, row: null, goal: 'mood', nights: null, more: null, logged: null, sheet: false, log: 'feel', amounts: {}, saved: null, // saved: time of the check-in just made
 });
 let data = load();
 let demo = false;
@@ -104,13 +107,35 @@ function render({ keep = false } = {}) {
   const s = state();
   const first = !demo && !data.syncedAt && !busy;
   tint(glow(first ? null : mood(s)));
-  app.innerHTML = first ? welcome(s) : page(s);
+  view.innerHTML = first ? welcome(s) : content(s);
+  drawBar(first ? '' : dock(s));
   for (const [id, value] of typed) { const field = document.getElementById(id); if (field) field.value = value; }
   if (keep && active) document.getElementById(active)?.focus({ preventScroll: true });
   for (const host of app.querySelectorAll('[data-marker]')) bindMarker(host, s);
   for (const host of app.querySelectorAll('[data-slide]')) bindChart(host);
   ticks.cover(app.querySelectorAll(ANY));
 }
+/**
+ * The bar at the bottom stays the same element all along, and only what differs in it is changed. Made anew
+ * each time the page is drawn, an iPhone can leave it out for a while when the page is moving.
+ */
+function drawBar(html) {
+  const box = document.createElement('template');
+  box.innerHTML = html;
+  const [old, now] = [bar, box.content].map((from) => ({ dock: from.querySelector('.dock'), tabs: from.querySelector('.tabs'), sheet: from.querySelector('.sheet'), scrim: from.querySelector('.scrim') }));
+  if (!old.dock || !now.dock) { bar.replaceChildren(box.content); return; }
+  if (!old.scrim !== !now.scrim) old.scrim ? old.scrim.remove() : bar.prepend(now.scrim);
+  old.sheet?.remove();
+  if (now.sheet) old.dock.prepend(now.sheet);
+  adopt(old.tabs, now.tabs);
+  [...old.tabs.children].forEach((button, i) => {
+    const fresh = now.tabs.children[i];
+    adopt(button, fresh);
+    const [was, is] = [button, fresh].map((x) => x.querySelector('svg'));
+    if (!was.isEqualNode(is)) was.replaceWith(is);
+  });
+}
+const adopt = (old, now) => { for (const { name, value } of now.attributes) if (old.getAttribute(name) !== value) old.setAttribute(name, value); };
 function tell(text) { note = text; render(); scrollTo({ top: 0 }); }
 
 let tapping = false; // a tap is being handled
@@ -454,6 +479,8 @@ const taps = {
   how: toggle('how'),
   study: toggle('study'),
   row: toggle('row'),
+  goal: choose('goal'),
+  had(id) { data.had = tick(data.had, today(), id); save(); render(); },
   nights: toggle('nights'),
   more: toggle('more'),
   logged: toggle('logged'),
@@ -543,13 +570,13 @@ app.addEventListener('keydown', (event) => {
 function widgetAnswer(answer) {
   if (!answer?.state.startsWith('widget-')) return false;
   const pass = ['code', 'state', 'error'].filter((k) => answer[k]).map((k) => `${k}=${encodeURIComponent(answer[k])}`).join('&');
-  app.innerHTML = `<div class="heading"><h1>One last step</h1></div><section><p>Google is done. Go back to Scriptable to finish your widget.</p>
+  view.innerHTML = `<div class="heading"><h1>One last step</h1></div><section><p>Google is done. Go back to Scriptable to finish your widget.</p>
     <a class="button main" href="scriptable:///run/Stress%20Widget?${esc(pass)}">Open Scriptable</a></section>`;
   return true;
 }
 
 function showCode(code) {
-  app.innerHTML = `<div class="heading"><h1>Almost done</h1></div><section><p>Google is done, but your iPhone opened this in a separate window. Copy the code, open <b>Stress</b> from your Home Screen and paste it there within a few minutes.</p>
+  view.innerHTML = `<div class="heading"><h1>Almost done</h1></div><section><p>Google is done, but your iPhone opened this in a separate window. Copy the code, open <b>Stress</b> from your Home Screen and paste it there within a few minutes.</p>
     <button class="main" id="hand">Copy the code</button><p class="soft" id="handed" aria-live="polite"></p></section>`;
   document.getElementById('hand').addEventListener('click', async () => {
     let text = 'Copied. Now open Stress from your Home Screen and paste it under “Finish signing in”.';

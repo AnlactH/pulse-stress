@@ -1,7 +1,7 @@
 // Bedtime, drinks and the nights before a big day. None of it changes the stress score.
 // It only compares the user with their own nights, and says what studies found.
 
-import { HOUR, addDays, dayOf, dayStart, mainSleep, mean, nightValue, percentile, sleepNeed, sleepRange } from './engine.mjs';
+import { HOUR, addDays, dayOf, dayStart, mainSleep, mean, nightValue, percentile, sleepNeed, sleepRange, wakingDay } from './engine.mjs';
 
 const MIN = 60_000;
 const middle = (values) => percentile(values, 0.5);
@@ -218,4 +218,36 @@ export function weekBefore(days, plan, key, age) {
   const nights = Array.from({ length: WEEK }, (_, i) => addDays(plan.date, i - WEEK + 1)).filter((k) => k <= key).map((k) => nightValue(days[k], 'sleep')).filter((v) => v != null).map((h) => h * 60);
   const usual = rhythm(days, key);
   return { goal, nights, average: nights.length ? mean(nights) : null, bed: usual && usual.rise - goal / 60 / usual.still, rise: usual?.rise ?? null };
+}
+
+// MARK: Naps
+
+/**
+ * Minutes asleep that helped: a short nap after a short night (Brooks 2006), a longer one before sport (Mesas 2023).
+ * Between 13:00 and 16:00 is what a review of athletes recommends (Lastella 2021). Those studies were on people who got
+ * up in the morning. `awake`, the hours after getting up before anyone is sleepy again, is our own guess for late risers.
+ */
+export const NAP = { short: [10, 20], match: [30, 60], from: 13, to: 16, awake: 4 };
+
+/**
+ * Whether a nap would help on the day that is going on at `now`.
+ * @returns {{status: 'taken'|'none'|'open'|'late', slept, short, match, minutes, start, from, to} | null} null without a night.
+ *   `slept` is the night in minutes. `open` can start now or later, between the times `from` and `to`, when it should be
+ *   over. `late` cannot. `taken` has the `start` and `minutes` of the nap.
+ */
+export function napPlan(days, plans, now, age) {
+  const key = wakingDay(now);
+  const night = mainSleep(days[key]);
+  if (!night) return null;
+  const slept = Math.round(night.asleep);
+  const short = slept < sleepRange(age)[0] * 60;
+  const match = plans.some((p) => p.date === key && p.kind === 'match');
+  const about = { slept, short, match };
+  const nap = days[key].sleeps.filter((x) => x.start >= night.end && x.end <= now).sort((a, b) => b.asleep - a.asleep)[0];
+  if (nap) return { ...about, status: 'taken', start: nap.start, minutes: Math.round(nap.asleep) };
+  if (!short && !match) return { ...about, status: 'none' };
+  const minutes = NAP[match ? 'match' : 'short'];
+  const from = Math.max(dayStart(key) + NAP.from * HOUR, night.end + NAP.awake * HOUR, now);
+  const to = dayStart(key) + NAP.to * HOUR;
+  return { ...about, status: from + minutes[0] * MIN <= to ? 'open' : 'late', minutes, from, to };
 }

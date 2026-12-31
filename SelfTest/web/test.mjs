@@ -5,7 +5,7 @@ import { SIGNALS, addDays, agreement, analyze, combine, dayKey, dayOf, dayStart,
 import { AGE_DAYS, AGE_WEEKS, NEED, fitnessAge, fitnessTrend, learnMix, scorer, typicalFitness } from '../../web/personal.mjs';
 import { fake, fakeHealth } from './fake-health.mjs';
 import { demoData } from '../../web/demo.mjs';
-import { TYPICAL, asDrink, bodyWater, caffeineOf, hoursBefore, bedAndRise, drankBefore, effectOf, nextPlan, rhythm as bedtimes, weekBefore } from '../../web/habits.mjs';
+import { TYPICAL, asDrink, bodyWater, caffeineOf, hoursBefore, bedAndRise, drankBefore, effectOf, napPlan, nextPlan, rhythm as bedtimes, weekBefore } from '../../web/habits.mjs';
 
 let failures = 0;
 const check = (ok, name) => { console.log(`${ok ? '✓' : '✗'} ${name}`); if (!ok) failures++; };
@@ -610,6 +610,24 @@ check(![...saved.values()].join().match(/hush|R1|A1/), 'Deleting everything remo
   const week = made(Array(8).fill(-1));
   const [match, exam] = ['match', 'exam'].map((kind) => weekBefore(week, { date: day(9), kind }, day(7), 24));
   check(match.goal === 540 && exam.goal === 480 && match.nights.length === 5 && match.average === 432 && close(match.bed, 7 - 9 / 0.9), 'The week before a match has the goal of 9 hours, others 8, with the bedtime for it');
+}
+
+// Naps. All on a day in summer, far from a change of the clocks.
+{
+  const key = '2026-07-15';
+  const t = (h) => dayStart(key) + h * 3_600_000;
+  const night = (asleep, end = 8, start = 0) => ({ start: t(start), end: t(end), asleep, main: true });
+  const at = (h, sleeps, plans = [], age = '20') => napPlan({ [key]: { date: key, sleeps } }, plans, t(h), age);
+  const match = [{ date: key, kind: 'match' }];
+  const hours = (n) => [n.status, (n.from - t(0)) / 3_600_000, (n.to - t(0)) / 3_600_000, n.minutes.join('-')].join(' ');
+  check(at(9, [night(450)]).status === 'none' && at(9, [night(420)]).status === 'none' && hours(at(9, [night(419)])) === 'open 13 16 10-20', 'A nap is suggested after less than 7 hours of sleep');
+  check(at(9, [night(430)], [], '16').status === 'open' && at(9, [night(430)], [], '70').status === 'none', 'What counts as a short night follows the age');
+  check(hours(at(9, [night(480)], match)) === 'open 13 16 30-60' && at(9, [night(480)], [{ date: key, kind: 'exam' }]).status === 'none' && at(9, [night(480)], [{ date: '2026-07-16', kind: 'match' }]).status === 'none', 'On the day of a match it is longer, on other days nothing changes');
+  check(hours(at(14.5, [night(300)])) === 'open 14.5 16 10-20' && at(15.8, [night(300)]).status === 'open' && at(15.9, [night(300)]).status === 'late' && at(15.6, [night(300)], match).status === 'late' && at(25, [night(300)]).status === 'late', 'It has to be over by 16:00');
+  check(hours(at(12, [night(300, 11, 5)])) === 'open 15 16 10-20' && at(13, [night(300, 12.5, 6)]).status === 'late', 'Whoever gets up late waits four hours');
+  const taken = at(15, [night(300), { start: t(13.5), end: t(14), asleep: 26.4, main: false }], match);
+  check(taken.status === 'taken' && taken.minutes === 26 && taken.start === t(13.5) && at(15, [night(300), { start: t(-3), end: t(-2.5), asleep: 26, main: false }]).status === 'open', 'A nap that was taken is not suggested again, one of the evening before does not count');
+  check(at(9, []) === null && napPlan({}, match, t(9), '20') === null, 'Without a night, nothing is said about naps');
 }
 
 // Scores that are remembered: the same as working out every day again, whatever changed.
