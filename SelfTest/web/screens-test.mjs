@@ -146,7 +146,7 @@ const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed
 check(papers.every((p) => p.length) && papers.length === 20 && new Set(papers.flat()).size === 73 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 73 studies behind the formulas');
 const origins = [...ownPage.matchAll(/data-how="(\w+)"/g)].map(([, how]) => shows(sample(), { tab: 'score', how }).match(/<p class="soft sources">(.*?)<\/p>/)?.[1] ?? '');
 const cited = origins.map((html) => [...html.matchAll(/nih\.gov\/(\d+)\//g)].map((m) => m[1]));
-check(origins.length === 16 && origins.every((html, i) => (cited[i].length ? html.startsWith('Sources: ') && new Set(cited[i]).size === cited[i].length : html.startsWith('Not from a study'))) && cited.flat().every((number) => papers.flat().includes(number)) && cited.filter((c) => c.length).length === 12, 'Every formula says which studies it rests on, or that there are none');
+check(origins.length === 15 && origins.every((html, i) => (cited[i].length ? html.startsWith('Sources: ') && new Set(cited[i]).size === cited[i].length : html.startsWith('Not from a study'))) && cited.flat().every((number) => papers.flat().includes(number)) && cited.filter((c) => c.length).length === 11, 'Every formula says which studies it rests on, or that there are none');
 check(plain(ownPage).indexOf('A guide, not a rule') > plain(ownPage).indexOf('Living with scores'), 'The note that the score is only a guide comes last');
 {
   const { reminder } = await import('../../web/screens.mjs');
@@ -420,8 +420,9 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   check(!shows(with_(330), { picked: addDays(TODAY, -1) }).includes('data-more="nap"') && !shows({ ...sample(), days: {} }).includes('data-more="nap"'), 'Earlier days and days without a night have no nap row');
   const all = (hours, n = 14) => { const s = with_(hours * 60); for (let i = 1; i < n; i++) { const k = addDays(TODAY, -i); s.days[k] = { ...s.days[k], sleeps: [{ start: dayStart(k), end: dayStart(k) + 11 * H, asleep: hours * 60, main: true }] }; } return s; };
   const long = (s) => plain(shows(s, { more: 'long' }).split('data-more="long"')[1]?.split('</section>')[0] ?? '');
-  check(long(with_(540)) === '' && /14-night average \dh( \d+m)? 10h An illness or low mood can make you sleep more\. $/.test(long(with_(600))), `After a long night the home page shows it with the average (${long(with_(600)).slice(20).trim()})`);
-  check(/14-night average 9h 30m 9h 30m An illness .* If you are still tired after it, ask a doctor\. $/.test(long(all(9.5))), 'After many it says when to ask a doctor');
+  const explained = (s) => shows(s, { tab: 'score', how: 'long' }).split('data-how="long"')[1] ?? '';
+  check([with_(540), with_(660), all(9)].every((s) => long(s) === '' && explained(s) === ''), 'Long sleep stays hidden after one long night, and up to 9 hours on average');
+  check(/14-night average 9h 30m An illness .* If you are still tired after it, ask a doctor\. $/.test(long(all(9.5))) && /Sources: .*Jike 2018/.test(explained(all(9.5))), 'It shows up when the average is over 9 hours, with its sources');
   const known = with_(480, { until: Date.now() - 20 * M, syncedAt: Date.now() - 5 * M });
   const behind = with_(480, { until: Date.now() - 3 * H, syncedAt: Date.now() - 5 * M });
   check(plain(shows(known)).includes('Not live. Newest reading from your band: ') && !plain(shows(known)).includes('Open Google Health') && plain(shows(behind)).includes('Open Google Health so it sends the rest'), 'The home page says that it is not live, and what to do when the band is behind');

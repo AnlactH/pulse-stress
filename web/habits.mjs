@@ -227,19 +227,16 @@ export function weekBefore(days, plan, key, age) {
 export const LONG_NIGHTS = 7; // nights until an average says something about a habit
 
 /**
- * Whether the sleep of a day, naps included, was longer than the most that is recommended at this age, or is on average.
- * @returns {{slept, longest, average: number, often: boolean, nights: number} | null} null if neither. In minutes. `average` is
- *   over the last 14 nights, of which `nights` are known.
+ * Whether the average sleep of the last 14 nights, naps included, is more than the most that is recommended at this age.
+ * One long night is no reason to say anything.
+ * @returns {{average, longest, nights: number} | null} in minutes. `nights` is how many of the 14 are known.
  */
 export function longSleep(days, key, age) {
   const nights = debtNights(days, key, age);
-  const last = nights.at(-1);
-  if (last?.date !== key) return null;
+  if (nights.length < LONG_NIGHTS || nights.at(-1).date !== key) return null;
   const longest = sleepRange(age)[1] * 60;
   const average = Math.round(mean(nights.map((n) => n.slept)));
-  const often = nights.length >= LONG_NIGHTS && average > longest;
-  if (last.slept <= longest && !often) return null;
-  return { slept: last.slept, longest, average, often, nights: nights.length };
+  return average > longest ? { average, longest, nights: nights.length } : null;
 }
 
 // MARK: Naps

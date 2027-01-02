@@ -625,19 +625,17 @@ check(![...saved.values()].join().match(/hush|R1|A1/), 'Deleting everything remo
   check(match.goal === 540 && exam.goal === 480 && match.nights.length === 5 && match.average === 432 && close(match.bed, 7 - 9 / 0.9), 'The week before a match has the goal of 9 hours, others 8, with the bedtime for it');
 }
 
-// Long sleep: a single night, a habit, and what was owed before.
+// Long sleep is about the average, not about a single night.
 {
   const last = '2026-07-15';
   const of = (hours, age = '20') => longSleep(Object.fromEntries(hours.map((h, i) => { const date = addDays(last, i - hours.length + 1); return [date, { date, sleeps: h ? [].concat(h).map((x) => ({ asleep: x * 60 })) : [] }]; })), last, age);
   const ten = (h, n = 10) => Array(n).fill(h);
-  check(of([...ten(8), 9]) === null && of([...ten(8), 0]) === null && of([]) === null && of(ten(9)) === null, 'Up to 9 hours, or without a night, nothing is said about long sleep');
-  const once = of([...ten(7), 10]);
-  check(once.slept === 600 && !once.often && once.average === Math.round(4800 / 11) && once.nights === 11, 'One night over 9 hours is long, but no habit');
-  check(of([...ten(8), [8, 1.5]]).slept === 570, 'Naps count');
+  check(of([...ten(8), 9]) === null && of([...ten(8), 12]) === null && of([...ten(9.5), 0]) === null && of([]) === null && of(ten(9)) === null, 'After a single long night, or up to 9 hours on average, nothing is said about long sleep');
   const often = of([...ten(9.5), 8]);
-  check(often.often && often.slept === 480 && often.average === Math.round((95 + 8) * 60 / 11) && often.nights === 11, 'An average over 9 hours is a habit, also after a normal night');
-  check(!of(ten(9.5, 6)).often && of(ten(9.5, 7)).often && !of([...ten(12, 20), ...ten(8, 13), 9.5]).often, 'It needs 7 nights, and only the last 14 count');
-  check(of([...ten(8), 9.5], '16') === null && of([...ten(8), 8.5], '70').longest === 480, 'What is long follows the age');
+  check(often.average === Math.round((95 + 8) * 60 / 11) && often.nights === 11 && often.longest === 540, 'An average over 9 hours is long, also after a normal night');
+  check(of(ten([8, 1.5])).average === 570, 'Naps count');
+  check(of(ten(9.5, 6)) === null && of(ten(9.5, 7)) && of([...ten(12, 20), ...ten(8, 13), 9.5]) === null, 'It needs 7 nights, and only the last 14 count');
+  check(of(ten(9.5), '16') === null && of(ten(8.5), '70').longest === 480, 'What is long follows the age');
 }
 
 // Naps. All on a day in summer, far from a change of the clocks.
