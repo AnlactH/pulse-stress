@@ -3,7 +3,7 @@
 import { FULL_DAY, HOUR, SIGNALS, addDays, agreement, dayKey, dayOf, dayStart, debtNights, debtOf, levelOf, mainSleep, mean, measuredAt, nightReading, nightValue, OWN, ownShare, sd, sleepDebts, sleepNeed, sleepRange, swingOfSum, wakingDay } from './engine.mjs';
 import { awaitingCode, redirectURI, secret, staysSignedIn } from './health.mjs';
 import { AGE_DAYS, AGE_SETTLED, AGE_WEEKS, NEED, YOUNGEST, ageOn, enoughSteps, fitnessAge, fitnessTrend } from './personal.mjs';
-import { DRINKS, FEWEST, HABITS, NAP, ON_TIME, PLANS, TYPICAL, WEEK, WITH, WITHOUT, amountFor, amountOf, bodyWater, caffeineOf, drankBefore, effectOf, highest, hoursBefore, leftAt, napPlan, nextPlan, rhythm, weekBefore } from './habits.mjs';
+import { DRINKS, FEWEST, HABITS, LONG_NIGHTS, NAP, ON_TIME, PLANS, TRACE, TYPICAL, WEEK, WITH, WITHOUT, amountFor, amountOf, bodyWater, caffeineOf, drankBefore, effectOf, highest, hoursBefore, leftAt, napPlan, nextPlan, rhythm, weekBefore, longSleep } from './habits.mjs';
 import { foods, hadOn } from './food.mjs';
 import { FULL, HALF, clamp, color, dots, f1, icon, matrix, person, shape, tip, tipWidth } from './draw.mjs';
 
@@ -275,6 +275,14 @@ function sleepDebt(s) {
   return `<section class="debt"><button data-nights="on" aria-expanded="${open}"><h2><span class="badge">${icon('bed')}</span><span>Sleep debt</span></h2><span class="mid">${debt < 3 ? 'None' : `${(debt / 60).toFixed(1)}<small class="soft"> h</small>`}</span>${icon('down')}</button>${open ? nightByNight(s, s.ui.picked) : ''}</section>`;
 }
 
+/** Only after more sleep than is recommended. Long sleep goes with illness, but may not be the cause of it. */
+function tooLong(s) {
+  const long = longSleep(s.data.days, s.ui.picked, s.data.age);
+  if (!long) return '';
+  const { slept, longest, average, often, nights } = long;
+  return more(s, 'long', 'moon', 'Long sleep', nights > 1 ? `${nights}-night average ${exact(average)}` : `More than ${neat(longest)}`, exact(slept), `<p class="soft">An illness or low mood can make you sleep more.${often ? ' If you are still tired after it, ask a doctor.' : ''}</p>`);
+}
+
 /** When the night began, next to the usual time. */
 function bedtime(s) {
   const usual = rhythm(s.data.days, s.ui.picked);
@@ -394,7 +402,7 @@ function todayScreen(s) {
   const loading = s.busy && !s.data.syncedAt;
   const title = loading ? 'Loading your Fitbit data' : sickOn(s, key) ? `You may ${key === today() ? 'be' : 'have been'} getting sick` : day?.score != null ? `Stress ${key === today() ? 'is' : 'was'} ${VERDICT[levelOf(day.score)]}` : day?.daytime.status === 'calibrating' && key === today() ? 'Learning your normal' : 'No score yet';
   return `<div class="top">${status}<span class="buttons">${syncButton(s)}${round('data-go="-1"', 'left', 'Previous day', key <= oldest)}${round('data-go="1"', 'right', 'Next day', key >= today())}</span></div>
-    ${heading(title, loading ? 'The first time takes about a minute. Please keep this page open.' : summary(s, key), key === today() ? freshness(s) : '')}${s.demo ? '' : finish()}${loading ? '' : scoreCard(s)}${dayChart(s)}${caffeineCard(s)}${seated(s)}${lastNight(s)}${sleepDebt(s)}${nap(s)}${bedtime(s)}${ahead(s)}`;
+    ${heading(title, loading ? 'The first time takes about a minute. Please keep this page open.' : summary(s, key), key === today() ? freshness(s) : '')}${s.demo ? '' : finish()}${loading ? '' : scoreCard(s)}${dayChart(s)}${caffeineCard(s)}${seated(s)}${lastNight(s)}${sleepDebt(s)}${tooLong(s)}${nap(s)}${bedtime(s)}${ahead(s)}`;
 }
 
 // MARK: Trends
@@ -409,12 +417,18 @@ function across(s) {
   const width = 306 / count;
   const middle = (keys.indexOf(at) + 0.5) * width;
   const wide = Math.max(width, 16);
+  // Every day has its letter, with 30 days every fifth its date. The month is below the first of them, and below the first of a new month.
+  const dated = keys.filter((k) => count === 14 || daysAgo(k) % 5 === 0);
+  const center = (k) => clamp((keys.indexOf(k) + 0.5) * width, 8, 298);
+  const starts = dated.filter((k, i) => k.slice(0, 7) !== dated[i - 1]?.slice(0, 7));
+  const named = starts.filter((k, i) => !starts[i + 1] || center(starts[i + 1]) - center(k) > 32); // otherwise the two would touch
   return {
     count, keys, at, width, middle,
     highlight: (y, height) => `<rect x="${f1(clamp(middle - wide / 2, 0, 306 - wide))}" y="${y}" width="${f1(wide)}" height="${height}" rx="8" fill="#fff" fill-opacity=".12"/>`,
     label: (k, y) => {
-      const text = count === 14 ? date(k, { weekday: 'narrow' }) : daysAgo(k) % 5 === 0 ? date(k, { day: 'numeric' }) : '';
-      return text && `<text class="${k === at ? 'on' : ''}" x="${f1((keys.indexOf(k) + 0.5) * width)}" y="${y}" text-anchor="middle">${text}</text>`;
+      const text = (words, down, x, anchor) => `<text class="${k === at ? 'on' : ''}" x="${f1(x)}" y="${y + down}" text-anchor="${anchor}">${words}</text>`;
+      const edge = center(k) < 14 ? [0, 'start'] : center(k) > 292 ? [306, 'end'] : [center(k), 'middle'];
+      return !dated.includes(k) ? '' : text(date(k, count === 14 ? { weekday: 'narrow' } : { day: 'numeric' }), 0, center(k), 'middle') + (named.includes(k) ? text(date(k, { month: 'short' }), 15, ...edge) : '');
     },
   };
 }
@@ -444,7 +458,7 @@ function dayByDay(s) {
   const when = dayName(at, { weekday: 'short', month: 'short', day: 'numeric' });
   const average = known.length ? `Average ${name === 'HRV' ? name : name.toLowerCase()} ${usual.toFixed(signal?.digits ?? 0)}${signal?.unit ?? ''}` : 'No readings yet';
   return card('dots', 'Day by day', '', `${pill('metric', 'What to show', METRICS.map(([k, label]) => [k, label, s.ui.metric === k]))}
-    <div class="slider" data-slide="pick"><svg viewBox="0 0 306 154" role="group" aria-label="${name} by day">${highlight(40, 114)}${signal && !known.length ? '' : level(y(signal ? usual : 50))}${marks}${tip(middle, tipWidth(title, when), 306, title, when)}</svg></div>
+    <div class="slider" data-slide="pick"><svg viewBox="0 0 306 168" role="group" aria-label="${name} by day">${highlight(40, 114)}${signal && !known.length ? '' : level(y(signal ? usual : 50))}${marks}${tip(middle, tipWidth(title, when), 306, title, when)}</svg></div>
     <div class="line"><span class="soft">${!signal ? legend('Normal') : known.length ? legend(average) : average}</span><button class="small" data-do="openDay">Open day ${icon('right')}</button></div>`);
 }
 
@@ -468,30 +482,59 @@ function debtByDay(s) {
   const hit = (k, i) => `<rect class="hit" data-debt="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${debts[k] == null ? 'no reading' : `sleep debt ${inHours(debts[k])}`}" x="${f1(i * width)}" y="0" width="${f1(width)}" height="95"/>`;
   return card('bed', 'Sleep debt', `<span class="when">${dayName(at, { weekday: 'short', month: 'short', day: 'numeric' })}</span>`, `
     <div class="amount"><span><span class="big">${known ? (debt / 60).toFixed(1) : '–'}</span><span class="of"> h</span></span><p class="soft">${known ? `Slept ${nightValue(s.data.days[at], 'sleep').toFixed(1)} h • Needed ${inHours(sleepNeed(s.data.age))}` : 'No sleep reading'}</p></div>
-    <div class="slider" data-slide="debt"><svg viewBox="0 0 306 95" role="group" aria-label="Sleep debt by day">${highlight(0, 95)}${dots(ground, 'var(--dim)', 1.7, 0.7)}${dots(left, 'var(--raised)', 3)}${dots(chosen, 'var(--pick)', 3)}${keys.map((k, i) => label(k, 89) + hit(k, i)).join('')}</svg></div>
+    <div class="slider" data-slide="debt"><svg viewBox="0 0 306 107" role="group" aria-label="Sleep debt by day">${highlight(0, 95)}${dots(ground, 'var(--dim)', 1.7, 0.7)}${dots(left, 'var(--raised)', 3)}${dots(chosen, 'var(--pick)', 3)}${keys.map((k, i) => label(k, 89) + hit(k, i)).join('')}</svg></div>
     <div class="line"><span class="soft">${needs(s)}.${hasAge(s) ? '' : ' To fit it to you, add your birthday in Settings.'}</span>${known ? `<button class="small" data-nights="on" aria-expanded="${s.ui.nights === 'on'}">Each night ${icon('down')}</button>` : ''}</div>${known && s.ui.nights === 'on' ? nightByNight(s, at) : ''}`);
 }
 
-/** Each night from going to bed to getting up. The line is the usual bedtime. */
+const TILE = { wide: 39.6, gap: 4.8 }; // seven of them are as wide as the card
+/**
+ * The days of the range as on a calendar, a row for each week from Sunday on. The one that is open has an outline.
+ * @param name what sliding picks, see SLIDES
+ * @param tile for a day {value, note, color, strong, said}, or null without a reading. `strong` is how full the color is,
+ *   `note` a line below the value, which only has room with 14 days.
+ */
+function calendar(s, name, title, tile) {
+  const { count, keys, at } = across(s);
+  const noted = count === 14 && keys.some((k) => tile(k)?.note);
+  const tall = noted ? 60 : 44;
+  const column = (k) => new Date(dayStart(k)).getDay();
+  const top = 42;
+  const months = [...new Map(keys.map((k) => [k.slice(0, 7), k])).values()];
+  const sameYear = new Set(months.map((k) => k.slice(0, 4))).size === 1;
+  const month = months.map((k, i) => date(k, { month: 'long', ...((i === months.length - 1 || !sameYear) && { year: 'numeric' }) })).join(' - ');
+  const x = (i) => i * (TILE.wide + TILE.gap);
+  const week = Array.from({ length: 7 }, (_, i) => `<text x="${f1(x(i) + TILE.wide / 2)}" y="34" text-anchor="middle">${format(new Date(2026, 1, 1 + i), { weekday: 'narrow' })}</text>`).join(''); // February 1, 2026 was a Sunday
+  const tiles = keys.map((k, i) => {
+    const t = tile(k);
+    const [left, y] = [x(column(k)), top + Math.floor((column(keys[0]) + i) / 7) * (tall + TILE.gap)];
+    const text = (words, down, style) => `<text x="${f1(left + TILE.wide / 2)}" y="${f1(y + down)}" text-anchor="middle" ${style}>${words}</text>`;
+    const day = date(k, i === 0 || k.endsWith('-01') ? { month: 'short', day: 'numeric' } : { day: 'numeric' });
+    return `<g><rect x="${f1(left)}" y="${f1(y)}" width="${TILE.wide}" height="${tall}" rx="10" fill="${t?.color ?? '#fff'}" fill-opacity="${t ? t.strong : 0.03}"/>${k === at ? `<rect x="${f1(left + 0.75)}" y="${f1(y + 0.75)}" width="${f1(TILE.wide - 1.5)}" height="${tall - 1.5}" rx="9.3" fill="none" stroke="#fff" stroke-width="1.5"/>` : ''}
+      ${text(day, 15, 'class="day"')}${text(t?.value ?? '–', 33, t ? 'class="worth"' : '')}${noted && t ? text(t.note, 51, `style="fill:${t.color}"`) : ''}</g>
+      <rect class="hit" data-${name}="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${t?.said ?? 'no reading'}" x="${f1(left)}" y="${f1(y)}" width="${TILE.wide}" height="${tall}"/>`;
+  }).join('');
+  const rows = Math.ceil((column(keys[0]) + count) / 7);
+  return `<div class="slider" data-slide="${name}"><svg viewBox="0 0 306 ${f1(top + rows * (tall + TILE.gap) - TILE.gap)}" role="group" aria-label="${title}"><text class="month" x="0" y="12">${month}</text>${week}${tiles}</svg></div>`;
+}
+/** When the user went to bed each night, and how far that was from their usual time. */
 function bedtimes(s) {
   const usual = rhythm(s.data.days, today(), s.ui.range);
   if (!usual?.nights.length) return '';
-  const { count, keys, at, width, highlight, label } = across(s);
+  const { at } = across(s);
   const of = new Map(usual.nights.map((n) => [n.date, n]));
-  const [from, to] = [Math.min(usual.bed - ON_TIME / 60, ...usual.nights.map((n) => n.bed)), Math.max(...usual.nights.map((n) => n.rise))];
-  const y = (h) => f1(8 + ((h - from) / (to - from)) * 96);
-  const wide = count === 14 ? 8 : 5;
-  const bars = keys.map((k, i) => {
-    const n = of.get(k);
-    const bar = n && `<rect x="${f1((i + 0.5) * width - wide / 2)}" y="${y(n.bed)}" width="${wide}" height="${f1(y(n.rise) - y(n.bed))}" rx="${wide / 2}" fill="var(--${k === at ? 'pick' : Math.abs(n.off) <= ON_TIME ? 'even' : 'raised'})"/>`;
-    return `${bar ?? ''}${label(k, 125)}<rect class="hit" data-bed="${k}" tabindex="0" role="button" aria-label="${dayName(k)}: ${n ? `${onClock(n.bed)} to ${onClock(n.rise)}` : 'no reading'}" x="${f1(i * width)}" y="0" width="${f1(width)}" height="130"/>`;
-  }).join('');
   const night = of.get(at);
   return card('clock', 'Bedtime', `<span class="when">${dayName(at, { weekday: 'short', month: 'short', day: 'numeric' })}</span>`, `
-    <div class="amount"><span><span class="big">${usual.onTime}</span><span class="of"> /${usual.nights.length}</span></span><p class="soft">Nights within ${ON_TIME} min of your usual bedtime, ${onClock(usual.bed)}</p></div>
-    <div class="slider" data-slide="bed"><svg viewBox="0 0 306 130" role="group" aria-label="Bedtime and getting up by day">${highlight(0, 130)}${level(y(usual.bed))}${bars}</svg></div>
-    <div class="line soft"><span>${night ? `${onClock(night.bed)} to ${onClock(night.rise)}` : 'No reading for this night'}</span>${legend('Usual bedtime')}</div>${night ? `<p class="soft">${late(night.off)} your usual.</p>` : ''}`);
+    <div class="amount"><span><span class="big">${usual.onTime}</span><span class="of"> of ${usual.nights.length} on time</span></span><p class="soft">Within ${ON_TIME} min of your usual bedtime, ${onClock(usual.bed)}</p></div>
+    ${calendar(s, 'bed', 'Bedtime by day', (k) => {
+    const n = of.get(k);
+    if (!n) return null;
+    const fine = Math.abs(n.off) <= ON_TIME;
+    return { value: onClock(n.bed).match(/\d+\D\d+/)[0], note: fine ? '✓' : `${n.off > 0 ? '+' : '−'}${brief(Math.abs(n.off))}`, said: `${onClock(n.bed)} to ${onClock(n.rise)}`, ...(fine ? { color: 'var(--low)', strong: 0.18 } : { color: 'var(--raised)', strong: 0.28 }) };
+  })}
+    <p class="soft">${night ? `${onClock(night.bed)} to ${stop(onClock(night.rise))} ${late(night.off)} your usual.` : 'No reading for this night.'}</p>`);
 }
+/** "45m", "1h35" */
+const brief = (minutes) => (minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${minutes % 60 ? String(minutes % 60).padStart(2, '0') : ''}`);
 
 const EFFECTS = { hrv: ['HRV', 0, ' ms', -1], rhr: ['Resting pulse', 0, ' bpm', 1], sleep: ['Sleep', 1, ' h', -1] };
 /** What alcohol and late caffeine do to the user's own nights. */
@@ -586,7 +629,7 @@ function caffeineDay(s) {
   const self = caffeineOf(s.data);
   const cups = s.data.drinks.filter((d) => d.what === 'caffeine' && d.t > now - 48 * HOUR);
   const peak = highest(cups, now, self); // right after a cup nothing of it has arrived yet
-  if (peak.mg < 1) return null;
+  if (peak.mg < TRACE) return null;
   // From 6 AM to 6 AM. Between 4 and 6 in the morning the new day has begun, so the window is still the old one.
   const morning = dayStart(today()) + CAF.from * HOUR;
   const begins = now < morning ? morning - 24 * HOUR : morning;
@@ -594,6 +637,9 @@ function caffeineDay(s) {
   const at = (i) => (i === here ? now : begins + i * CAF.step * HOUR);
   return { now, self, cups, peak, begins, here, at, line: Array.from({ length: CAF.columns }, (_, i) => leftAt(cups, at(i), self)) };
 }
+
+/** "48 mg", or words when it is too little for a number. */
+const left = (mg, unit = ' mg') => (mg < TRACE ? 'Almost none' : `${Math.round(mg)}${unit}`);
 
 /** How much caffeine is still in the body now, how fast it falls, and what is left at bedtime. */
 export function caffeineCard(s) {
@@ -607,7 +653,7 @@ export function caffeineCard(s) {
   const [past, soon, fine, empty] = [[], [], [], []];
   line.forEach((v, i) => {
     const x = (i + 0.5) * pitch;
-    const high = v < 1 ? 0 : clamp(Math.round((v / top) * CAF.rows), 1, CAF.rows);
+    const high = v < TRACE ? 0 : clamp(Math.round((v / top) * CAF.rows), 1, CAF.rows);
     if (!high) { empty.push([x, ground - pitch / 2]); return; }
     for (let r = 0; r < high; r++) (i <= here ? past : v <= self.limit ? fine : soon).push([x, ground - (r + 0.5) * pitch]);
   });
@@ -619,7 +665,7 @@ export function caffeineCard(s) {
   const marks = [[6, 'start'], [12, 'middle'], [18, 'middle'], [24, 'middle'], [30, 'end']]
     .map(([h, anchor]) => `<text x="${x(begins + (h - CAF.from) * HOUR)}" y="147" text-anchor="${anchor}">${hour(h % 24)}</text>`).join('');
   const drop = mg - leftAt(cups, now + HOUR, self);
-  const rate = Math.round(peak.mg) > Math.round(mg) ? `Rising to ${Math.round(peak.mg)} mg by ${clock(Math.ceil(peak.t / FIVE) * FIVE)}` : `Falling ${Math.max(1, Math.round(drop))} mg an hour`;
+  const rate = Math.round(peak.mg) > Math.round(mg) ? `Rising to ${Math.round(peak.mg)} mg by ${clock(Math.ceil(peak.t / FIVE) * FIVE)}` : drop < 0.5 ? 'Falling slowly' : `Falling ${Math.round(drop)} mg an hour`;
   const over = bed && night.mg > self.limit;
   const low = over && lowEnough(cups, self, night.t);
   return card('cup', 'Caffeine', `<span class="soft">Half gone every ${self.half.toFixed(1)} h</span>`,
@@ -632,7 +678,7 @@ export function caffeineCard(s) {
       ${marks}</svg>${MARKER}</div>
     <div class="line soft"><span aria-live="polite">Slide across to see any time</span>${sleepy ? '<span class="key"><i class="fine"></i>Fine for sleep</span>' : ''}</div>
     ${!bed ? `<p class="soft">Over about ${Math.round(self.limit)} mg at bedtime shortens sleep. After ${FEWEST} nights this also says how much will be left at yours.</p>`
-      : `<div class="line"><span class="key">${icon('moon')}${bed > now ? `At your usual bedtime, ${about(usual.bed)}` : 'If you go to bed now'}</span><span class="value" style="color: var(--${over ? 'raised' : 'low'})">${Math.round(night.mg)}<small class="soft-ink"> mg</small></span></div>
+      : `<div class="line"><span class="key">${icon('moon')}${bed > now ? `At your usual bedtime, ${about(usual.bed)}` : 'If you go to bed now'}</span><span class="value" style="color: var(--${over ? 'raised' : 'low'})">${left(night.mg, '<small class="soft-ink"> mg</small>')}</span></div>
       <p class="soft">${over ? `Over about ${Math.round(self.limit)} mg shortens sleep. You are under that from ${low > now + 24 * HOUR ? `${date(dayKey(low), { weekday: 'long' })}, ` : ''}${stop(clock(low))}` : `That is under the ${Math.round(self.limit)} mg that shortens sleep.`}</p>`}`);
 }
 
@@ -650,7 +696,7 @@ export const MARKERS = {
     return {
       of: begins, count: CAF.columns, start: here, now: here,
       pin(i) {
-        const [title, text] = [`${Math.round(line[i])} mg`, i === here ? 'Now' : clock(at(i))];
+        const [title, text] = [i === here ? `${Math.round(line[i])} mg` : left(line[i]), i === here ? 'Now' : clock(at(i))];
         return { ...along(((i + 0.5) * 306) / CAF.columns), title, text, readout: line[i] <= self.limit ? 'Low enough for sleep' : 'Too much for sleep', spoken: `${text}: ${title}` };
       },
     };
@@ -873,6 +919,7 @@ function how(s) {
   const beds = rhythm(s.data.days, today());
   const next = nextPlan(s.data.plans, today());
   const naps = napPlan(s.data.days, s.data.plans, s.now, s.data.age);
+  const long = longSleep(s.data.days, key ?? today(), s.data.age);
   const age = r.status === 'ready' ? shownAge(s, r).age : null;
   const rows = [
     ['score', 'Stress score', right(score), both ? `distance = (${total}% × day ${far(day.daytime.z)} + ${100 - total}% × night ${far(day.night.z)}) ÷ ${swingOfSum([day.share, 1 - day.share]).toFixed(2)} = ${far(day.z)}` : `distance = (${total}% × day + ${100 - total}% × night) ÷ usual swing`,
@@ -886,6 +933,7 @@ function how(s) {
     ['night', 'Night score', right(night), Object.entries(percents(mix.signals)).map(([k, v]) => `${v}% ${nightNames[k]}`).join(' + '), 'Added up as distances from your usual. Low HRV, short sleep, a high pulse, fast breathing and warm skin raise it. Sleep counts in hours, naps included, up to the most that is recommended at your age. The studies show which way each one goes under stress or strain. How much each one counts is a choice of this app.'],
     ['sick', 'Illness sign', key && day.night.sick ? 'Yes' : 'None', 'skin, breathing and resting pulse:<br>each at least 1 usual swing up', 'Illness tends to raise all three, stress mostly the pulse. On ordinary nights this happens once in 60 at most. Alcohol or a hot room can do it too, and a mild cold may not show. It is no diagnosis.'],
     ['debt', 'Sleep debt', debt == null ? '–' : inHours(debt), `debt = nights × ${neat(sleepNeed(s.data.age))} − sleep${debt > 0 ? `<br>${counted.length} × ${exact(sleepNeed(s.data.age))} − ${exact(counted.reduce((a, n) => a + n.slept, 0))} = ${exact(debt)}` : ''}`, `Experts recommend ${low} to ${high} h ${hasAge(s) ? `at ${esc(s.data.age)}` : 'for adults'}. The middle counts as what you need. Your last 14 nights count, and the debt never goes below 0. It does not change your stress score. Your band counts only the time asleep, which people overestimate by about 0.8 h, so a few hours of debt are common. The band’s own errors can move it by about 3 h.`],
+    ['long', 'Long sleep', long ? (long.often ? 'Often' : exact(long.slept)) : 'None', `long = more than ${high} h asleep in a day, naps included<br>often = your average of the last 14 nights is that long`, `It only shows on the home page when it happens. An average needs ${LONG_NIGHTS} nights. In studies, people who sleep long get ill and die earlier more often, but genetic studies found no sign that long sleep causes coronary heart disease, strokes or depression. It does not change your stress score. Fitness age adds a little for it.`],
     ['bedtime', 'Bedtime', beds ? `${beds.onTime} of ${beds.nights.length}` : '–', `usual = middle of your last 30 bedtimes<br>on time = within ${ON_TIME} min of it`, `It needs ${FEWEST} nights. In students with a Fitbit, the pulse was slightly higher in nights that began at least half an hour late, and into the next day. It does not change your stress score.`],
     ['drinks', 'Drinks', plural(s.data.drinks.length, 'log'), 'effect = nights after it − your other nights', `Nights are compared within the same week, with weekday, bedtime and exercise held the same. For sleep, going to bed later counts as part of the effect. Caffeine counts as late if more than ${Math.round(self.limit)} mg of it is left at bedtime, see Caffeine below. A number needs ${WITH} nights after a drink, ${WITHOUT} without, and a difference that chance alone rarely makes. Of invented people whose drinks did nothing, about 1 in 25 saw one at some point in 11 weeks. It counts from your first log, so a drink you don’t log makes the effect look smaller. It does not change your stress score. After logged alcohol, there is no illness sign.`],
     ['caffeine', 'Caffeine', `Half gone in ${self.half.toFixed(1)} h`,
@@ -902,7 +950,7 @@ function how(s) {
 }
 
 /** The topics in RESEARCH that a formula rests on. The others are a choice of this app. */
-const BASED_ON = { yours: ['swing'], sport: ['sport'], night: ['stress', 'sick'], sick: ['sick'], debt: ['debt'], bedtime: ['bedtime'], drinks: ['drinks'], caffeine: ['caffeine'], nap: ['nap'], plan: ['plan', 'debt'], age: ['years', 'fitness', 'pulse', 'steps', 'sleep'] };
+const BASED_ON = { yours: ['swing'], sport: ['sport'], night: ['stress', 'sick'], sick: ['sick'], debt: ['debt'], long: ['long', 'debt'], bedtime: ['bedtime'], drinks: ['drinks'], caffeine: ['caffeine'], nap: ['nap'], plan: ['plan', 'debt'], age: ['years', 'fitness', 'pulse', 'steps', 'sleep'] };
 const studyLink = (name, number) => `<a href="https://pubmed.ncbi.nlm.nih.gov/${number}/" target="_blank" rel="noopener">${name}</a>`;
 function sources(id) {
   const names = new Map((BASED_ON[id] ?? []).flatMap((topic) => RESEARCH.find(([key]) => key === topic)[2]).map(([name, number]) => [number, name.split(',')[0]]));
@@ -935,6 +983,12 @@ const RESEARCH = [
     ['Hirshkowitz 2015, Sleep Health', 29073398, 'An expert panel recommends 8 to 10 hours for teenagers, 7 to 9 for adults and 7 to 8 from age 65. Sleep debt counts with the middle.'],
     ['Lauderdale 2008, Epidemiology', 18854708, 'In 669 people, trackers measured 6 hours of sleep while they themselves said 6.8. Large studies of sleep and health ask people, so a measured debt looks larger than it is.'],
     ['Van Dongen 2003, Sleep', 12683469, 'Short nights add up. Attention slipped with every hour awake beyond 15.8 a day, which leaves 8.2 for sleep. After two weeks with 6 hours or less it was as poor as after up to two nights without sleep.']]],
+  ['long', 'Long sleep', [
+    ['Jike 2018, Sleep Medicine Reviews', 28890167, '137 studies with 5.1 million people. Those who slept long had a 39% higher risk of dying than those with normal sleep, 26% for diabetes and 46% for a stroke. It says that it is open whether the long sleep causes this.'],
+    ['Zhai 2015, Depression and Anxiety', 26047492, '7 studies that followed adults. Depression was 42% more likely in those who slept long, and 31% in those who slept short.'],
+    ['Wang 2022, Frontiers in Cardiovascular Medicine', 36035915, 'A review that includes 11 studies of genes. They point to short sleep as a cause of coronary heart disease. They found no sign of that for long sleep, and none for strokes.'],
+    ['Ryu 2026, Sleep', 43147709, 'A study of genes. Long sleep did not raise the risk of depression, but depression seemed to make sleep longer.'],
+    ['Watson 2015, Sleep', 26039963, 'Two medical societies recommend at least 7 hours and set no upper limit. Regularly more than 9 may suit young adults, people catching up on sleep and people who are ill. Whether it is a risk for others is uncertain.']]],
   ['bedtime', 'Regular bedtimes', [
     ['Faust 2020, npj Digital Medicine', 32219180, '557 students with a Fitbit. Going to bed 30 minutes later than normal went with a resting pulse 0.2 bpm higher, into the next day. That is small, and longer delays were counted separately.'],
     ['Windred 2024, Sleep', 37738616, '60,977 adults with a wrist tracker. Those with more regular sleep had a 20 to 48% lower risk of dying than the least regular fifth. Regularity said more than length. It does not prove a cause.', 'two authors run a company for circadian health']]],

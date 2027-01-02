@@ -191,6 +191,9 @@ svg.person { width: auto; }
 .figure .over { position: absolute; top: 0; left: 0; pointer-events: none; }
 svg text { fill: var(--soft); font-size: 12px; font-family: inherit; }
 svg text.on { fill: var(--ink); font-weight: 500; }
+svg text.day { font-size: 11px; }
+svg text.worth { fill: var(--ink); font-size: 14px; font-variant-numeric: tabular-nums; }
+svg text.month { fill: var(--ink); font-size: 14px; }
 svg text.tip { fill: var(--on-paper); font-weight: 500; font-variant-numeric: tabular-nums; }
 svg text.tip.small { fill: #5d544c; font-size: 11px; font-weight: 400; }
 /* The marker lies above its chart, so that moving it never draws the chart again. It jumps, as gliding leaves it behind the finger. */

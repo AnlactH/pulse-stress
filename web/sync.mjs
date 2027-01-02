@@ -173,13 +173,23 @@ export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS,
     }
   };
   const store = (field, rows) => rows.forEach(([key, v]) => { const d = day(key); if (d) d[field] = v; });
+  // A sleep or resting pulse that Google changes later also changes the quarter hours of a finished day:
+  // when it began and ended, and what counts as exercise. So that day is worked out again.
+  const again = (key) => { if (days[key]) delete days[key].final; };
 
   if (nights) {
     progress('Loading your nights…', 0);
     await step('sleep', async () => {
       const all = (await points(api, 'sleep', 'interval.end_time', iso(nightFrom), iso(Date.now()))).map(parseSleep).filter(Boolean);
       const byDay = Object.groupBy ? Object.groupBy(all, (s) => dayKey(s.end)) : all.reduce((o, s) => ((o[dayKey(s.end)] ??= []).push(s), o), {});
-      for (const [key, list] of Object.entries(byDay)) { const d = day(key); if (d) d.sleeps = list.sort((a, b) => a.start - b.start); }
+      for (const [key, list] of Object.entries(byDay)) {
+        const d = day(key);
+        if (!d) continue;
+        list.sort((a, b) => a.start - b.start);
+        const times = (sleeps = []) => String(sleeps.map((s) => [s.start, s.end, s.main]));
+        if (times(d.sleeps) !== times(list)) { again(key); again(addDays(key, -1)); } // the day before ended with it
+        d.sleeps = list;
+      }
     });
     await step('heart rate variability', async () => {
       const nights = {};
@@ -193,7 +203,11 @@ export async function sync(days, maxHR, progress, api, { nightDays = NIGHT_DAYS,
       if (!rows.length) rows = await daily(api, 'dailyHeartRateVariability', 'averageHeartRateVariabilityMilliseconds', first, tomorrow);
       store('hrv', rows);
     });
-    await step('resting heart rate', async () => store('rhr', await daily(api, 'dailyRestingHeartRate', 'beatsPerMinute', first, tomorrow, withSleep)));
+    await step('resting heart rate', async () => {
+      const rows = await daily(api, 'dailyRestingHeartRate', 'beatsPerMinute', first, tomorrow, withSleep);
+      for (const [key, v] of rows) if ((days[key]?.rhr ?? null) !== v) again(key);
+      store('rhr', rows);
+    });
     await step('breathing rate', async () => store('resp', await daily(api, 'dailyRespiratoryRate', 'breathsPerMinute', first, tomorrow)));
     await step('skin temperature', async () => store('temp', await daily(api, 'dailySleepTemperatureDerivations', 'nightlyTemperatureCelsius', first, tomorrow)));
     if (fitness) {

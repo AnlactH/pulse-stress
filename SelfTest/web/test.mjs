@@ -5,7 +5,7 @@ import { SIGNALS, addDays, agreement, analyze, combine, dayKey, dayOf, dayStart,
 import { AGE_DAYS, AGE_WEEKS, NEED, fitnessAge, fitnessTrend, learnMix, scorer, typicalFitness } from '../../web/personal.mjs';
 import { fake, fakeHealth } from './fake-health.mjs';
 import { demoData } from '../../web/demo.mjs';
-import { TYPICAL, asDrink, bodyWater, caffeineOf, hoursBefore, bedAndRise, drankBefore, effectOf, napPlan, nextPlan, rhythm as bedtimes, weekBefore } from '../../web/habits.mjs';
+import { TYPICAL, asDrink, bodyWater, caffeineOf, hoursBefore, bedAndRise, drankBefore, effectOf, longSleep, napPlan, nextPlan, rhythm as bedtimes, weekBefore } from '../../web/habits.mjs';
 
 let failures = 0;
 const check = (ok, name) => { console.log(`${ok ? '✓' : '✗'} ${name}`); if (!ok) failures++; };
@@ -443,6 +443,19 @@ check(Date.now() - Date.parse(reload) < 93 * M, 'Only the missing 90 minutes are
   await sync(awake, 187, () => {}, api);
   check(awake[addDays(today, -2)].rhr === slept, 'Once the sleep has arrived, it counts again');
 
+  // Google changes the sleep or resting pulse of a finished day: only the days it touches are worked out again.
+  {
+    const key = addDays(today, -6);
+    const sorted = (d) => JSON.stringify(Object.entries(d).sort(([a], [b]) => (a < b ? -1 : 1)));
+    const [right, loaded] = [sorted(fast[key]), () => [...new Set(calls.filter((c) => c.type === 'heart-rate').map((c) => dayKey(Date.parse(c.rolled?.startTime ?? c.filter.match(/"([^"]+)"/)[1]))))].filter((k) => k < addDays(today, -1)).sort()];
+    const changed = async (change) => { const d = structuredClone(fast); change(d); calls.length = 0; await sync(d, 187, () => {}, api); return [sorted(d[key]) === right, loaded().join()]; };
+    const slept = await changed((d) => { d[key].sleeps[0].end += 3 * H; d[key].rest = d[key].rest.slice(12); });
+    check(slept[0] && slept[1] === `${addDays(key, -1)},${key}`, 'When Google corrects a sleep later, the days on both sides of it are worked out again');
+    const pulse = await changed((d) => { d[key].rhr += 9; d[key].rest = []; });
+    check(pulse[0] && pulse[1] === key, 'When it corrects a resting pulse, that day is');
+    check((await changed(() => {}))[1] === '', 'When nothing changed, finished days are not loaded again');
+  }
+
   // Steps that a phone or band sends late still reach days that were finished long ago.
   calls.length = 0;
   fake.totals = 9000;
@@ -610,6 +623,21 @@ check(![...saved.values()].join().match(/hush|R1|A1/), 'Deleting everything remo
   const week = made(Array(8).fill(-1));
   const [match, exam] = ['match', 'exam'].map((kind) => weekBefore(week, { date: day(9), kind }, day(7), 24));
   check(match.goal === 540 && exam.goal === 480 && match.nights.length === 5 && match.average === 432 && close(match.bed, 7 - 9 / 0.9), 'The week before a match has the goal of 9 hours, others 8, with the bedtime for it');
+}
+
+// Long sleep: a single night, a habit, and what was owed before.
+{
+  const last = '2026-07-15';
+  const of = (hours, age = '20') => longSleep(Object.fromEntries(hours.map((h, i) => { const date = addDays(last, i - hours.length + 1); return [date, { date, sleeps: h ? [].concat(h).map((x) => ({ asleep: x * 60 })) : [] }]; })), last, age);
+  const ten = (h, n = 10) => Array(n).fill(h);
+  check(of([...ten(8), 9]) === null && of([...ten(8), 0]) === null && of([]) === null && of(ten(9)) === null, 'Up to 9 hours, or without a night, nothing is said about long sleep');
+  const once = of([...ten(7), 10]);
+  check(once.slept === 600 && !once.often && once.average === Math.round(4800 / 11) && once.nights === 11, 'One night over 9 hours is long, but no habit');
+  check(of([...ten(8), [8, 1.5]]).slept === 570, 'Naps count');
+  const often = of([...ten(9.5), 8]);
+  check(often.often && often.slept === 480 && often.average === Math.round((95 + 8) * 60 / 11) && often.nights === 11, 'An average over 9 hours is a habit, also after a normal night');
+  check(!of(ten(9.5, 6)).often && of(ten(9.5, 7)).often && !of([...ten(12, 20), ...ten(8, 13), 9.5]).often, 'It needs 7 nights, and only the last 14 count');
+  check(of([...ten(8), 9.5], '16') === null && of([...ten(8), 8.5], '70').longest === 480, 'What is long follows the age');
 }
 
 // Naps. All on a day in summer, far from a change of the clocks.

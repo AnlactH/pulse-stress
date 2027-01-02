@@ -1,7 +1,7 @@
 // Bedtime, drinks and the nights before a big day. None of it changes the stress score.
 // It only compares the user with their own nights, and says what studies found.
 
-import { HOUR, addDays, dayOf, dayStart, mainSleep, mean, nightValue, percentile, sleepNeed, sleepRange, wakingDay } from './engine.mjs';
+import { HOUR, addDays, dayOf, dayStart, debtNights, mainSleep, mean, nightValue, percentile, sleepNeed, sleepRange, wakingDay } from './engine.mjs';
 
 const MIN = 60_000;
 const middle = (values) => percentile(values, 0.5);
@@ -107,6 +107,8 @@ export function caffeineOf(about = {}) {
 
 /** What is left of some drinks at a later time, in mg. */
 export const leftAt = (drinks, t, self) => drinks.filter((d) => d.what === 'caffeine' && d.t <= t).reduce((a, d) => a + d.amount * share((t - d.t) / HOUR, self.half), 0);
+/** Less than in a cup of decaf or so. It is still counted, but a number for it would only creep towards zero for hours. */
+export const TRACE = 5; // mg
 /** The highest level from a time on, as {t, mg}. A cup that was just logged is still on its way into the body. */
 export function highest(drinks, from, self) {
   let best = { t: from, mg: leftAt(drinks, from, self) };
@@ -218,6 +220,26 @@ export function weekBefore(days, plan, key, age) {
   const nights = Array.from({ length: WEEK }, (_, i) => addDays(plan.date, i - WEEK + 1)).filter((k) => k <= key).map((k) => nightValue(days[k], 'sleep')).filter((v) => v != null).map((h) => h * 60);
   const usual = rhythm(days, key);
   return { goal, nights, average: nights.length ? mean(nights) : null, bed: usual && usual.rise - goal / 60 / usual.still, rise: usual?.rise ?? null };
+}
+
+// MARK: Long sleep
+
+export const LONG_NIGHTS = 7; // nights until an average says something about a habit
+
+/**
+ * Whether the sleep of a day, naps included, was longer than the most that is recommended at this age, or is on average.
+ * @returns {{slept, longest, average: number, often: boolean, nights: number} | null} null if neither. In minutes. `average` is
+ *   over the last 14 nights, of which `nights` are known.
+ */
+export function longSleep(days, key, age) {
+  const nights = debtNights(days, key, age);
+  const last = nights.at(-1);
+  if (last?.date !== key) return null;
+  const longest = sleepRange(age)[1] * 60;
+  const average = Math.round(mean(nights.map((n) => n.slept)));
+  const often = nights.length >= LONG_NIGHTS && average > longest;
+  if (last.slept <= longest && !often) return null;
+  return { slept: last.slept, longest, average, often, nights: nights.length };
 }
 
 // MARK: Naps

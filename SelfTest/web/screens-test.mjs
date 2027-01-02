@@ -65,8 +65,8 @@ for (const d of cases) {
   for (const back of [0, 1, 5, 13, 24]) for (const organ of [null, 'heart', 'sleep', 'resp', 'hrv', 'rhr', 'temp']) shows(d, { picked: addDays(TODAY, -back), organ });
   for (const metric of ['stress', 'hrv', 'rhr', 'sleep']) for (const range of [14, 30]) shows(d, { tab: 'trends', metric, range, pick: addDays(TODAY, -3), cell: [addDays(TODAY, -1), 9] });
   for (const part of [null, 'sleep', 'fitness', 'pulse', 'steps']) shows(d, { tab: 'body', part });
-  for (const log of ['feel', 'drink', 'plan']) for (const more of [null, 'sitting', 'nap']) shows(d, { sheet: true, log, more, tab: more ? 'today' : 'trends' });
-  for (const how of ['score', 'reading', 'day', 'night', 'sick', 'bedtime', 'drinks', 'nap', 'plan', 'tuning', 'age']) for (const row of ['google', 'about', 'widget', 'alerts', 'data']) shows(d, { tab: 'score', how, row, weight: how === 'day' ? 'day' : 'temp' });
+  for (const log of ['feel', 'drink', 'plan']) for (const more of [null, 'sitting', 'nap', 'long']) shows(d, { sheet: true, log, more, tab: more ? 'today' : 'trends' });
+  for (const how of ['score', 'reading', 'day', 'night', 'sick', 'long', 'bedtime', 'drinks', 'nap', 'plan', 'tuning', 'age']) for (const row of ['google', 'about', 'widget', 'alerts', 'data']) shows(d, { tab: 'score', how, row, weight: how === 'day' ? 'day' : 'temp' });
 }
 check(wrong.length === 0, `${drawnScreens} screens drawn without holes${wrong.length ? `: ${wrong.slice(0, 5).join(' // ')}` : ''}`);
 const plain = (html) => html.replace(/<svg.*?<\/svg>/gs, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
@@ -143,10 +143,10 @@ check(['hrv', 'rhr', 'sleep'].every((metric) => felt({ tab: 'trends', metric }) 
   && felt({ organ: 'heart' }) === Math.max(of('hrv'), of('rhr')) && felt({ tab: 'trends', metric: 'hrv', pick: addDays(TODAY, -1) }) !== of('hrv') && felt({ tab: 'body' }) < 50 && mood(screen({ ...sample(), days: {} }, { organ: 'hrv' })) == null, 'The background follows the reading that is open');
 const topics = [...ownPage.matchAll(/data-study="(\w+)"/g)].map(([, study]) => shows(sample(), { tab: 'score', study }));
 const papers = topics.map((html) => [...html.matchAll(/<a href="https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/(\d+)\/" target="_blank" rel="noopener">\p{Lu}[\p{L} -]+ (?:19|20)\d\d[ab]?, /gu)].map((m) => m[1]));
-check(papers.every((p) => p.length) && papers.length === 19 && new Set(papers.flat()).size === 68 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 68 studies behind the formulas');
+check(papers.every((p) => p.length) && papers.length === 20 && new Set(papers.flat()).size === 73 && plain(topics[0]).indexOf('Research') > plain(topics[0]).indexOf('How it works'), 'The score page lists the 73 studies behind the formulas');
 const origins = [...ownPage.matchAll(/data-how="(\w+)"/g)].map(([, how]) => shows(sample(), { tab: 'score', how }).match(/<p class="soft sources">(.*?)<\/p>/)?.[1] ?? '');
 const cited = origins.map((html) => [...html.matchAll(/nih\.gov\/(\d+)\//g)].map((m) => m[1]));
-check(origins.length === 15 && origins.every((html, i) => (cited[i].length ? html.startsWith('Sources: ') && new Set(cited[i]).size === cited[i].length : html.startsWith('Not from a study'))) && cited.flat().every((number) => papers.flat().includes(number)) && cited.filter((c) => c.length).length === 11, 'Every formula says which studies it rests on, or that there are none');
+check(origins.length === 16 && origins.every((html, i) => (cited[i].length ? html.startsWith('Sources: ') && new Set(cited[i]).size === cited[i].length : html.startsWith('Not from a study'))) && cited.flat().every((number) => papers.flat().includes(number)) && cited.filter((c) => c.length).length === 12, 'Every formula says which studies it rests on, or that there are none');
 check(plain(ownPage).indexOf('A guide, not a rule') > plain(ownPage).indexOf('Living with scores'), 'The note that the score is only a guide comes last');
 {
   const { reminder } = await import('../../web/screens.mjs');
@@ -309,10 +309,10 @@ const drawn = readFileSync(new URL('../../web/screens.mjs', import.meta.url), 'u
   check(!/\nbody \{[^}]*(transition|--glow)/.test(css) && css.includes('\n.ground, .veil {') && !css.includes('@property') && /\n\.veil \{[^}]*animation: unveil/.test(css) && /@keyframes unveil \{ from \{ opacity: 0; \} \}/.test(css), 'The background fades by a veil over it, not by painting the page again and again');
   // What is normal is the same dotted line with the same legend on every chart.
   const dotted = (html) => (html.match(/<line x1="0" x2="306"[^>]*>/g) ?? []).map((line) => line.replace(/y[12]="[^"]*"/g, ''));
-  const lines = [SLIDES.day(screen(sample())), ...['stress', 'hrv', 'rhr', 'sleep'].map((metric) => SLIDES.pick(screen(sample(), { metric }))), SLIDES.bed(screen(sample()))].map(dotted);
-  check(lines.every((l) => l.length === 1 && l[0] === lines[0][0] && l[0].includes('stroke-dasharray="2 4"')), 'Bedtime and day by day have the line of the stress score');
+  const lines = [SLIDES.day(screen(sample())), ...['stress', 'hrv', 'rhr', 'sleep'].map((metric) => SLIDES.pick(screen(sample(), { metric })))].map(dotted);
+  check(lines.every((l) => l.length === 1 && l[0] === lines[0][0] && l[0].includes('stroke-dasharray="2 4"')), 'Day by day has the line of the stress score');
   const trends = plain(shows(sample(), { tab: 'trends' }));
-  check(trends.includes('Normal') && !/your normal/i.test(trends) && trends.includes('Usual bedtime') && !trends.includes('The line is') && !trends.includes('Only what chance'), 'What the lines mean is a legend, not a sentence');
+  check(!/your normal/i.test(trends) && !trends.includes('The line is') && !trends.includes('Only what chance') && trends.includes('Normal') && !SLIDES.bed(screen(sample())).includes('class="key"'), 'What the line means is a legend, not a sentence, and the calendar needs none');
 }
 check(css.includes(`\n.${invisible} { position: absolute;`) && !new RegExp(`class="[^"]*\\b${invisible}\\b`).test(drawn), 'The invisible vibration switch shares its style with nothing on the screens');
 const rules = [...css.matchAll(/^(\.[a-z][\w-]*) \{/gm)].map((m) => m[1]);
@@ -366,6 +366,48 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   check(new Set(all).size === all.length, 'Every item has a tick of its own');
 }
 
+// Bedtime is a calendar: each day under its weekday, in the row of its week. The other two have letters or dates below them, and the month.
+{
+  const s = sample();
+  const tilesOf = (name, ui = {}) => {
+    const html = SLIDES[name](screen(s, { tab: 'trends', ...ui }));
+    const tiles = [...html.matchAll(/<g>([\s\S]*?)<\/g>\s*<rect class="hit" data-\w+="([\d-]+)"[^>]*aria-label="([^"]*)" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)].map(([, g, key, said, x, y, w, h]) => ({ key, said, x: +x, y: +y, w: +w, h: +h, open: g.includes('stroke="#fff"'), fill: g.match(/fill="([^"]+)"/)[1], words: [...g.matchAll(/<text[^>]*>([^<]*)</g)].map((m) => m[1]) }));
+    return { html, tiles, month: html.match(/class="month"[^>]*>([^<]*)</)[1], height: +html.match(/viewBox="0 0 306 ([\d.]+)"/)[1] };
+  };
+  for (const range of [14, 30]) {
+    const { tiles, height, month } = tilesOf('bed', { range });
+    check(tiles.length === range && tiles.at(-1).key === TODAY && tiles.every((t, i) => Math.round(t.x / 44.4) === new Date(dayStart(t.key)).getDay() && t.x + t.w <= 306.1 && t.y + t.h <= height + 0.1 && (!i || (t.y > tiles[i - 1].y) === (new Date(dayStart(t.key)).getDay() === 0))), `Over ${range} days, each bedtime is under its weekday and each week has its own row`);
+    check(tiles.every((t, i) => t.words[0].endsWith(String(+t.key.slice(8))) && (/[A-Z]/.test(t.words[0]) === (i === 0 || t.key.endsWith('-01')))) && [tiles[0], tiles.at(-1)].every((t) => month.includes(new Date(dayStart(t.key)).toLocaleDateString([], { month: 'long' }))) && /\b20\d\d$/.test(month), 'The month is above them, and every tile has its date');
+    check(tiles.filter((t) => t.open).map((t) => t.key).join() === TODAY, 'The open day has an outline');
+    // The dates below the graphs, on any day of the month.
+    const real = Date.now;
+    const found = [];
+    for (let ago = 0; ago < 31; ago++) {
+      Date.now = () => real() + ago * 864e5;
+      const now = dayKey(Date.now());
+      const shifted = { ...s, days: Object.fromEntries(Object.values(s.days).map((d) => [addDays(d.date, ago), { ...d, date: addDays(d.date, ago), sleeps: d.sleeps?.map((x) => ({ ...x, start: x.start + ago * 864e5, end: x.end + ago * 864e5 })) }])) };
+      for (const name of ['pick', 'debt']) {
+        const html = SLIDES[name](screen(shifted, { tab: 'trends', range, picked: now }));
+        const all = [...html.matchAll(/<text class="(?:on)?" x="([\d.]+)" y="(\d+)" text-anchor="(\w+)">([^<]+)</g)].map(([, x, y, anchor, text]) => { const w = text.length * 7; const left = anchor === 'start' ? +x : anchor === 'end' ? x - w : x - w / 2; return { left, right: left + w, y: +y, text }; });
+        const first = Math.min(...all.map((t) => t.y));
+        const [days, months] = [all.filter((t) => t.y === first), all.filter((t) => t.y > first)];
+        const apart = (list) => list.every((t, i) => t.left >= -1.1 && t.right <= 307.1 && (!i || t.left - list[i - 1].right > 2));
+        const keys = Array.from({ length: range }, (_, i) => addDays(now, i - range + 1)).filter((_, i) => range === 14 || (range - 1 - i) % 5 === 0);
+        found.push(days.map((t) => t.text).join() === keys.map((k) => (range === 14 ? new Date(dayStart(k)).toLocaleDateString([], { weekday: 'narrow' }) : String(+k.slice(8)))).join() && apart(days) && apart(months) && months.length >= 1 && months.length <= 2 && months.at(-1).text === new Date(dayStart(now)).toLocaleDateString([], { month: 'short' }));
+      }
+    }
+    Date.now = real;
+    check(found.length === 62 && found.every(Boolean), `Below day by day and sleep debt are ${range === 14 ? 'letters' : 'dates'} and the month, and none touch (${range} days)`);
+  }
+  const bed = tilesOf('bed');
+  const late = bed.tiles.filter((t) => t.words[2] !== '✓');
+  const [, good, of] = plain(bed.html).match(/(\d+) of (\d+) on time/);
+  check(late.length === of - good && late.every((t) => /^[+−](\d+m|\d+h(\d\d)?)$/.test(t.words[2]) && t.fill === 'var(--raised)') && bed.tiles.every((t) => t.said.split(': ')[1].startsWith(t.words[1])) && !/\.\./.test(plain(bed.html)), `Bedtimes say how far off they were, and as many are on time as it says (${good} of ${of})`);
+  const gone = structuredClone(s.days);
+  delete gone[addDays(TODAY, -2)];
+  check(['bed'].every((name) => { const t = SLIDES[name](screen({ ...s, days: gone }, { tab: 'trends' })); return t.includes(`data-${name}="${addDays(TODAY, -2)}"`) && t.includes('no reading'); }), 'A day without readings keeps its place');
+}
+
 // Naps, and that the page is not live
 {
   const with_ = (asleep, more = {}) => { const s = sample(); const key = TODAY; const start = dayStart(key); s.days[key] = { ...s.days[key], sleeps: [{ start, end: start + 8 * H, asleep, main: true }, ...(more.sleeps ?? [])], until: more.until }; return { ...s, plans: more.plans ?? [], age: '20', ...(more.syncedAt && { syncedAt: more.syncedAt }) }; };
@@ -376,6 +418,10 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   check(row(with_(330)).includes('Now - ') && row(with_(480)).includes('Not needed') && !row(with_(480)).includes('recommended'), 'It says when one can start now, or that none is needed');
   check(/30-60 min/.test(on(with_(480, { plans: [{ date: TODAY, kind: 'match' }] }), early)) && /at least an hour before you play/.test(on(with_(480, { plans: [{ date: TODAY, kind: 'match' }] }), early)), 'Before a match it is longer, with time to wake up');
   check(!shows(with_(330), { picked: addDays(TODAY, -1) }).includes('data-more="nap"') && !shows({ ...sample(), days: {} }).includes('data-more="nap"'), 'Earlier days and days without a night have no nap row');
+  const all = (hours, n = 14) => { const s = with_(hours * 60); for (let i = 1; i < n; i++) { const k = addDays(TODAY, -i); s.days[k] = { ...s.days[k], sleeps: [{ start: dayStart(k), end: dayStart(k) + 11 * H, asleep: hours * 60, main: true }] }; } return s; };
+  const long = (s) => plain(shows(s, { more: 'long' }).split('data-more="long"')[1]?.split('</section>')[0] ?? '');
+  check(long(with_(540)) === '' && /14-night average \dh( \d+m)? 10h An illness or low mood can make you sleep more\. $/.test(long(with_(600))), `After a long night the home page shows it with the average (${long(with_(600)).slice(20).trim()})`);
+  check(/14-night average 9h 30m 9h 30m An illness .* If you are still tired after it, ask a doctor\. $/.test(long(all(9.5))), 'After many it says when to ask a doctor');
   const known = with_(480, { until: Date.now() - 20 * M, syncedAt: Date.now() - 5 * M });
   const behind = with_(480, { until: Date.now() - 3 * H, syncedAt: Date.now() - 5 * M });
   check(plain(shows(known)).includes('Not live. Newest reading from your band: ') && !plain(shows(known)).includes('Open Google Health') && plain(shows(behind)).includes('Open Google Health so it sends the rest'), 'The home page says that it is not live, and what to do when the band is behind');
@@ -452,21 +498,28 @@ check(!['google', 'widget'].some((row) => shows(sample(), { tab: 'score', row })
   const { marker, html } = card(15.4, cup, -1);
   const pins = Array.from({ length: marker.count }, (_, i) => marker.pin(i));
   const timeOf = (i) => (i === marker.now ? 15.4 : 6 + i / 2);
-  check(marker.start === 18 && marker.now === 18 && pins[18].text === 'Now' && pins.every((p, i) => near(parseInt(p.title, 10), level(cup, timeOf(i)), 0.6)), 'The marker starts at the present and gives the level of every half hour');
+  check(marker.start === 18 && marker.now === 18 && pins[18].text === 'Now' && pins.every((p, i) => (level(cup, timeOf(i)) < 5 ? p.title === 'Almost none' : near(parseInt(p.title, 10), level(cup, timeOf(i)), 0.6))), 'The marker starts at the present and gives the level of every half hour');
   check(pins.every((p, i) => p.readout === (level(cup, timeOf(i)) <= limit ? 'Low enough for sleep' : 'Too much for sleep')) && new Set(pins.map((p) => p.readout)).size === 2, 'It says when the level is low enough for sleep');
   check(pins.every((p, i) => p.label >= 0 && p.label <= 60.2 && (!i || (p.line > pins[i - 1].line && p.label >= pins[i - 1].label))), 'It moves evenly and its label stays inside');
   // Fine for sleep: an upright dashed green line at the time from which it is, a faint green area after it, and the hours to come after it are green as well.
   const upright = (page) => { const m = page.match(/<line x1="([\d.]+)" x2="([\d.]+)" y1="38" y2="[\d.]+" stroke="var\(--low\)" stroke-width="1.5" stroke-dasharray="3 3"/); return m && m[1] === m[2] ? 6 + (m[1] / 306) * 24 : null; };
   const since = upright(html);
   const green = new Set([...(html.match(/<path d="([^"]+)" stroke="var\(--low\)"/)?.[1] ?? '').matchAll(/M([\d.]+) /g)].map((m) => Math.floor(m[1] / (306 / 48))));
-  check(since && level(cup, since) <= limit + 0.3 && level(cup, since - 0.15) > limit && pins.every((_, i) => green.has(i) === (i > 18 && level(cup, timeOf(i)) >= 1 && level(cup, timeOf(i)) <= limit)) && green.size > 3 && html.includes('Fine for sleep'), 'What is fine for sleep is green: an upright dashed line at the time from which it is, and the hours after it');
+  check(since && level(cup, since) <= limit + 0.3 && level(cup, since - 0.15) > limit && pins.every((_, i) => green.has(i) === (i > 18 && level(cup, timeOf(i)) >= 5 && level(cup, timeOf(i)) <= limit)) && green.size > 3 && html.includes('Fine for sleep'), 'What is fine for sleep is green: an upright dashed line at the time from which it is, and the hours after it');
   const [cups, small, much] = [card(15.4, [[8, 100], [15, 100]], -1), card(15.4, [[15, 20]], -1), card(15.4, [[15, 600]], -1)].map((c) => c.html);
   check(upright(cups) > 20 && [small, much].every((page) => upright(page) === null && !page.includes('Fine for sleep')), 'With two cups the line comes after the second. Without a moment to show there is none');
   const area = (page) => page.match(/<rect x="([\d.]+)" y="38" width="([\d.]+)" height="[\d.]+" fill="var\(--low\)" fill-opacity=".17"/)?.slice(1).map(Number);
   check(near(area(html)[0], ((since - 6) / 24) * 306, 0.1) && near(area(html)[0] + area(html)[1], 306, 0.1) && html.indexOf('fill-opacity=".17"') < html.indexOf('<path', html.indexOf('id="caffeine"')) && !area(much) && !area(small), 'The faint green area goes from the line to the end, behind the dots');
   check(!/<line[^>]*y1="([\d.]+)" y2="\1"[^>]*var\(--low\)/.test(html) && !/<rect x="0"[^>]*width="306"/.test(html), 'No green line lies across the chart');
   check(html.split('stroke-dasharray="3 3"').length === 3 && html.split('stroke-dasharray').length === 3 && html.includes('>Caffeine</h2>'), 'The green line is dashed like the marker, and no other line is');
-  check(card(15, [], -1).text === '' && card(33, [[15, 100]], -1).now > 0, 'Without caffeine there is no card');
+  check(card(15, [], -1).text === '' && card(33, [[15, 100]], -1).now >= 5, 'Without caffeine there is no card');
+  // Too little for a number: it would creep from 4 to 1 for hours.
+  const late = Array.from({ length: 24 }, (_, i) => 27 + i / 2).map((h) => [level(cup, h), card(h, cup, -1)]);
+  check(late.every(([mg, c]) => (c.text === '') === mg < 5) && late.some(([mg]) => mg < 5) && late.every(([, c]) => !/\b[0-4] mg (?!an hour)/.test(c.text)), 'Under 5 mg the card is gone, so no number creeps towards zero');
+  const sip = card(15.4, [[9, 25]], -1);
+  check(sip.now >= 5 && /At your usual bedtime, [\d:]+ [ap]\.?m\.? Almost none/i.test(sip.text) && !/\b[0-4] mg (?!an hour)/.test(sip.text), 'Too little at bedtime is said in words');
+  const again = card(36, [[9, 100], [36, 100]], -1);
+  check(near(again.peak, top + level([[9, 100]], 36.7), 1.2), 'What is too little to show still counts under a new cup');
   Date.now = real;
 }
 
